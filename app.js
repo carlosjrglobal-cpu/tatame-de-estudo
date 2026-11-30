@@ -1486,7 +1486,7 @@ async function salvarFaixaNaConta() { // "Minha faixa" no topo também vale para
 function nomeConta() { return SESSAO ? ((PERFIL && PERFIL.nome) || SESSAO.user.email.split('@')[0]) : ''; }
 function desenharContab() {
   const a = document.getElementById('contab'); if (!a) return;
-  a.textContent = SESSAO ? '👤 ' + nomeConta() : 'Entrar';
+  a.innerHTML = '<span class="ci" aria-hidden="true">👤</span><span class="ct">' + esc(SESSAO ? nomeConta() : 'Entrar') + '</span>';
   a.classList.toggle('on', !!SESSAO);
   a.setAttribute('aria-label', SESSAO ? 'Minha conta (' + nomeConta() + ')' : 'Entrar na conta');
   if (tab === 'conta') a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1605,6 +1605,20 @@ function irPara(t) {
   render();
 }
 window.addEventListener('hashchange', () => { irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
+
+// Celular: o topo some ao rolar para baixo e volta ao rolar para cima (sobra mais tela para as aulas)
+(function () {
+  const mq = window.matchMedia('(max-width:560px)'), hd = document.querySelector('header');
+  let ult = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (!mq.matches || y < 120) hd.classList.remove('some');
+    else if (y > ult + 8) hd.classList.add('some');
+    else if (y < ult - 8) hd.classList.remove('some');
+    ult = y;
+  }, { passive: true });
+  hd.addEventListener('focusin', () => hd.classList.remove('some'));
+})();
 
 const myf = document.getElementById('myf');
 myf.addEventListener('change', () => { S.myf = myf.value; salvar(); rebuild(); render(); salvarFaixaNaConta(); });

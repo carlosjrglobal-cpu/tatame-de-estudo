@@ -50,6 +50,8 @@ header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var
 .me select{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
 .contab{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--ink);color:var(--ink);background:var(--surface);font-weight:600;text-decoration:none;white-space:nowrap;max-width:16ch;overflow:hidden;text-overflow:ellipsis}
 .contab.on{background:var(--ink);color:var(--bg)}
+.contab .ci{margin-right:5px;font-size:14px}
+.contab .ct{overflow:hidden;text-overflow:ellipsis}
 .conta{max-width:520px}
 .conta form{display:flex;flex-direction:column;gap:6px;margin:0}
 .conta form .campo{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-family:var(--body);font-size:16px;box-sizing:border-box;color:var(--ink)}
@@ -492,6 +494,23 @@ ul.crlib li .btn[aria-pressed="true"]{color:var(--ok);border-color:var(--ok)}
 .crono .cacts button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:14px;z-index:30;max-width:calc(100% - 32px)}
 @media (prefers-reduced-motion:no-preference){.fl{transition:width .25s}}
+/* Celular: topo compacto (sem nada cortado), todas as abas à vista em 2 linhas, e o topo some ao rolar para baixo */
+@media (max-width:560px){
+  header.some{transform:translateY(-100%)}
+  .top{gap:8px;padding-block:8px 2px}
+  .top h1{font-size:21px}
+  #mybelt{display:none}
+  .me{gap:6px}
+  .me select{padding:5px 4px;font-size:14px}
+  .contab{width:36px;min-height:36px;padding:0;justify-content:center;border-radius:50%}
+  .contab .ci{margin:0;font-size:16px}
+  .contab .ct{display:none}
+  nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;overflow:visible}
+  nav a{padding:8px 1px 7px;font-size:13.5px;white-space:nowrap;min-width:0}
+  nav a .n{margin-left:1px;font-size:10.5px}
+  nav a[hidden]{display:none}
+}
+@media (max-width:560px) and (prefers-reduced-motion:no-preference){header{transition:transform .2s ease}}
 </style>
 
 <header>
@@ -500,7 +519,7 @@ ul.crlib li .btn[aria-pressed="true"]{color:var(--ok);border-color:var(--ok)}
       <h1>Tatame de Estudo</h1>
       <div class="me"><span id="mybelt" aria-hidden="true"></span><label for="myf" class="lbl">Minha faixa</label>
         <select id="myf"><option value="branca">Branca</option><option value="azul">Azul</option><option value="roxa">Roxa</option><option value="marrom">Marrom</option><option value="preta">Preta</option></select>
-        <a href="#conta" id="contab" class="contab">Entrar</a></div>
+        <a href="#conta" id="contab" class="contab" aria-label="Entrar na conta"><span class="ci" aria-hidden="true">👤</span><span class="ct">Entrar</span></a></div>
     </div>
     <nav id="tabs" aria-label="Telas">
       <a href="#foco" data-t="foco">Foco</a>
