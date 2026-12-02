@@ -78,7 +78,7 @@ const LS = 'tatame2.';
 function lsGet(k, d) { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) { /* navegador sem armazenamento */ } }
 
-function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), t: 0 }; }
+function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], t: 0 }; }
 function normCustom(c) {
   const r = { pos: {}, tec: {}, con: {}, tipo: {} };
   if (c && typeof c === 'object') ['pos', 'tec', 'con', 'tipo'].forEach((g) => {
@@ -98,15 +98,26 @@ function normDica(d, cu) {
     .map((r) => { const a = seg(r.ts), z = seg(r.fim); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null }; });
   return {
     id: d.id, k: KINDL[d.k] ? d.k : 'dica',
-    sit: String(d.sit || '').slice(0, 300), faca: String(d.faca).slice(0, 500), pq: String(d.pq || '').slice(0, 300),
-    pos: arr(d.pos, POSL, 'pos'), fase: FASES[d.fase] ? d.fase : '', con: arr(d.con, CONL, 'con'), tec: arr(d.tec, TECL, 'tec'), tipo: arr(d.tipo, TIPOL, 'tipo'), star: !!d.star,
+    sit: String(d.sit || '').slice(0, 300), faca: String(d.faca).slice(0, 2000), pq: String(d.pq || '').slice(0, 300),
+    pos: arr(d.pos, POSL, 'pos'), fase: FASES[d.fase] ? d.fase : '', con: arr(d.con, CONL, 'con'), tec: arr(d.tec, TECL, 'tec'), tipo: arr(d.tipo, TIPOL, 'tipo'), star: false, // 01/12: ele tirou a dica-estrela e a revisão do app
+
     refs,
     orig: d.orig === 'treino' ? 'treino' : '', data: /^\d{4}-\d{2}-\d{2}$/.test(d.data || '') ? d.data : '', prof: String(d.prof || '').slice(0, 60), sei: !!d.sei,
     yt: Array.isArray(d.yt) ? d.yt.filter((y) => y && typeof y.v === 'string' && /^[A-Za-z0-9_-]{11}$/.test(y.v)).slice(0, YTMAX).map((y) => ({ v: y.v, t: seg(y.t) })) : [],
     img: Array.isArray(d.img) ? d.img.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(x)).slice(0, 6) : [],
     liga: Array.isArray(d.liga) ? d.liga.filter((l) => l && typeof l.id === 'string' && l.id !== d.id).map((l) => ({ id: l.id, se: String(l.se || '').slice(0, 200) })).slice(0, 12) : [],
     cx: Math.max(0, Math.min(5, +d.cx || 0)), prox: typeof d.prox === 'string' ? d.prox : '', criada: typeof d.criada === 'string' ? d.criada : '',
+    // área "Testado no treino": tt = dia em que entrou ('' = não está lá); ttc = categorias dele (ids de S.ttcats)
+    tt: /^\d{4}-\d{2}-\d{2}$/.test(d.tt || '') ? d.tt : '',
+    ttc: Array.isArray(d.ttc) ? [...new Set(d.ttc.filter((k) => typeof k === 'string' && /^c-[a-z0-9-]{1,48}$/.test(k)))].slice(0, 20) : [],
   };
+}
+// categorias que ele cria na área "Testado no treino"
+function normTtcats(v) {
+  if (!Array.isArray(v)) return [];
+  const vistos = new Set();
+  return v.filter((c) => c && typeof c.id === 'string' && /^c-[a-z0-9-]{1,48}$/.test(c.id) && typeof c.nome === 'string' && c.nome.trim() && !vistos.has(c.id) && vistos.add(c.id))
+    .map((c) => ({ id: c.id, nome: c.nome.trim().slice(0, 40) })).slice(0, 40);
 }
 function normalizar(o) {
   const e = estadoVazio();
@@ -120,9 +131,11 @@ function normalizar(o) {
   if (o.curr && typeof o.curr === 'object') Object.keys(o.curr).forEach((k) => { if (/^[a-z0-9-]{1,40}$/.test(k) && (o.curr[k] === 'a' || o.curr[k] === 's')) e.curr[k] = o.curr[k]; });
   if (Array.isArray(o.dicas)) e.dicas = o.dicas.map((d) => normDica(d, e.custom)).filter(Boolean);
   e.dseed = !!o.dseed;
+  if (Array.isArray(o.imp)) e.imp = o.imp.filter((k) => typeof k === 'string' && k.length <= 40).slice(0, 100);
   if (o.fav && typeof o.fav === 'object') Object.keys(o.fav).forEach((k) => { if (/^[A-Za-z0-9_-]{4,40}$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(o.fav[k])) e.fav[k] = o.fav[k]; });
   e.cron = normCron(o.cron);
   e.capas = normCapas(o.capas);
+  e.ttcats = normTtcats(o.ttcats);
   e.t = +o.t || 0;
   return e;
 }
@@ -154,7 +167,7 @@ async function iniciarSync() {
       if (snap.metadata.hasPendingWrites) return;
       const r = snap.exists ? snap.data() : null;
       const rt = r ? +r.t || 0 : 0;
-      if (r && rt > (S.t || 0)) { S = normalizar(r); lsSet('estado', S); rebuild(); render(); }
+      if (r && rt > (S.t || 0)) { S = normalizar(r); VISTO_T = S.t; lsSet('estado', S); if (RAW) aplicarPacotes(); rebuild(); render(); }
       if (!snap.metadata.fromCache) {
         clearTimeout(espera);
         if (!confirmado) {
@@ -183,7 +196,40 @@ async function enviar() {
   Sync.enviando = false;
   if (Sync.sujo) { Sync.sujo = false; enviar(); }
 }
-function salvar() { S.t = Date.now(); lsSet('estado', S); agendarEnvio(); }
+// ---- várias abas abertas ----
+// 01/12: uma aba antiga (aberta antes) salvou por cima e apagou uma dica nova, aulas vistas e uma favorita.
+// Agora: (1) quando outra aba salva, esta pega o estado novo na hora; (2) ao salvar, se alguém salvou depois
+// do que esta aba conhece, junta os dois em vez de sobrescrever.
+let VISTO_T = S.t || 0; // o "t" do último estado que esta aba leu ou gravou
+function trazerDeOutraAba() {
+  const o = lsGet('estado', null);
+  if (!o || !(+o.t > VISTO_T)) return false;
+  S = normalizar(o); VISTO_T = S.t;
+  rebuild(); render();
+  return true;
+}
+window.addEventListener('storage', (e) => { if (e.key === LS + 'estado') trazerDeOutraAba(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) trazerDeOutraAba(); });
+window.addEventListener('focus', () => { trazerDeOutraAba(); });
+// junta o que outra aba salvou (fora) com o desta aba (meu): nada que existe em um dos dois se perde; no conflito vale o desta aba
+function juntarEstados(fora, meu) {
+  const r = Object.assign({}, meu);
+  const ids = new Set(meu.dicas.map((d) => d.id));
+  r.dicas = meu.dicas.concat(fora.dicas.filter((d) => !ids.has(d.id)));
+  ['prog', 'fav', 'curr', 'ov', 'cf', 'capas'].forEach((k) => { r[k] = Object.assign({}, fora[k], meu[k]); });
+  r.queue = [...new Set(meu.queue.concat(fora.queue))];
+  r.imp = [...new Set(meu.imp.concat(fora.imp))];
+  r.custom = {}; ['pos', 'tec', 'con', 'tipo'].forEach((g) => { r.custom[g] = Object.assign({}, fora.custom[g], meu.custom[g]); });
+  const cids = new Set(meu.ttcats.map((c) => c.id));
+  r.ttcats = meu.ttcats.concat(fora.ttcats.filter((c) => !cids.has(c.id)));
+  if (fora.cron.hist.length > meu.cron.hist.length) r.cron = Object.assign({}, meu.cron, { hist: fora.cron.hist });
+  return r;
+}
+function salvar() {
+  const fora = lsGet('estado', null);
+  if (fora && +fora.t > VISTO_T) { S = juntarEstados(normalizar(fora), S); setTimeout(() => { rebuild(); render(); }, 0); }
+  S.t = Date.now(); VISTO_T = S.t; lsSet('estado', S); agendarEnvio();
+}
 function salvarFiltro() { const c = Object.assign({}, F); delete c.lim; delete c.limAt; lsSet('filtro', c); }
 
 // ---------------- Dados ----------------
@@ -260,6 +306,8 @@ function palavrasBusca(q) {
         else break;
       }
       const acabou = i + j === tk.length;
+      // frase pela metade ("montada" de "montada lateral"): não vale se o que foi digitado já é o nome de uma posição
+      if (j && j < ps.length && posicaoSozinha(tk.slice(i, i + j).join(' '))) return;
       if (j && (j === ps.length || acabou) && j > melhor) { melhor = j; cod = k; }
     });
     if (melhor) { grupos.push([[cod], tk.slice(i, i + melhor)]); i += melhor; }
@@ -267,12 +315,14 @@ function palavrasBusca(q) {
   }
   return grupos;
 }
+let POS_NOMES = null;
+function posicaoSozinha(s) { if (!POS_NOMES) POS_NOMES = new Set(Object.keys(POSL).map((k) => normBusca(POSL[k]))); return POS_NOMES.has(s); }
 function achaTodas(texto, grupos) { return grupos.every((alts) => alts.some((ws) => ws.every((w) => texto.indexOf(w) >= 0))); }
 const buscaCache = new WeakMap();
 function textoDaAula(x) {
   let t = buscaCache.get(x);
   if (!t) {
-    t = textoBusca([x.t, x.c, x.m, x.p].concat(x.pos.map((k) => POSL[k]), x.tipo.map((k) => TIPOL[k]), x.tec.map((k) => TECL[k] || ''), x.con.map((k) => CONL[k] || ''), ['Faixa ' + (FAIXAS[x.f] || '')]).join(' | '));
+    t = textoBusca([x.t, x.c, x.m, x.p, x.desc || ''].concat(x.pos.map((k) => POSL[k]), x.tipo.map((k) => TIPOL[k]), x.tec.map((k) => TECL[k] || ''), x.con.map((k) => CONL[k] || ''), ['Faixa ' + (FAIXAS[x.f] || '')]).join(' | '));
     buscaCache.set(x, t);
   }
   return t;
@@ -371,6 +421,7 @@ function card(x, extra) {
       : PC ? '<a class="tlink" href="' + urlNoPC(x.id) + '" target="_blank" rel="noopener" title="Abrir no PC">' + esc(x.t) + '</a>' : esc(x.t)) + '</h3>' +
     '<p class="src"><a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.c) + '</a>' + (x.m ? ' · ' + esc(x.m) : '') + '</p>' +
     '<div class="tags">' + tags.join('') + '</div>' +
+    (x.desc ? '<details class="desc"><summary>Descrição</summary><p>' + esc(x.desc) + '</p></details>' : '') +
     '<details class="arq"><summary>Arquivo</summary><span class="path">' + esc(x.path) + '</span>' + inicio + p2 + botoesArquivo(x) + '</details></div>' +
     '<div class="acts">' +
       '<button class="ck" data-a="ck" aria-pressed="' + !!visto + '">' + (visto ? '✓ Vista' : 'Assisti') + '</button>' +
@@ -410,17 +461,23 @@ function vFoco() {
   });
   h += '<div class="label">Posição</div><div class="chips wrapdesk" id="cpos">' +
     '<button class="chip" data-pos="todas" aria-pressed="' + (F.pos === 'todas') + '">Todas<small>' + base.length + '</small></button>';
+  // posições que existem neste jogo na biblioteca, sem contar os outros filtros: aparecem sempre (com 0 se um filtro zerou)
+  const existe = {};
+  L.forEach((x) => (F.jogo === 'todos' ? x.pos : x.jp.filter((k) => k.startsWith(F.jogo + '|')).map((k) => k.split('|')[1])).forEach((p) => { existe[p] = 1; }));
   GRUPOS.forEach(([, ks]) => {
-    const vis = F.jogo === 'todos' ? ks : ks.filter((k) => pc[k]);
+    const vis = ks.filter((k) => existe[k]);
     if (!vis.length) return;
     h += '<span class="sep" aria-hidden="true"></span>';
-    vis.forEach((k) => { h += '<button class="chip" data-pos="' + k + '" aria-pressed="' + (F.pos === k) + '"' + (pc[k] ? '' : ' disabled') + '>' + POSL[k] + '<small>' + (pc[k] || 0) + '</small></button>'; });
+    vis.forEach((k) => { h += '<button class="chip" data-pos="' + k + '" aria-pressed="' + (F.pos === k) + '"' + (pc[k] ? '' : ' disabled title="Sem aulas com os filtros ligados"') + '>' + POSL[k] + '<small>' + (pc[k] || 0) + '</small></button>'; });
   });
+  const zeradas = Object.keys(existe).filter((k) => !pc[k] && POSL[k]);
+  const ligados = filtrosQueZeram();
+  if (zeradas.length && ligados.length) h += '<div class="alert info" style="margin:6px 0 0">' + zeradas.length + (zeradas.length > 1 ? ' posições estão' : ' posição está') + ' com 0 aulas por causa de: <b>' + esc(ligados.join(', ')) + '</b>. <button class="btn" id="limpafiltros">Limpar esses filtros</button></div>';
   h += '</div>';
   // Fase (método de estudo)
   h += '<div class="label">Fase</div><div class="seg" role="group" aria-label="Fase">' +
     [['', 'Todas'], ['defesa', 'Defesa'], ['controle', 'Controle'], ['ataque', 'Ataque']].map(([k, t]) => '<button data-fase="' + k + '" aria-pressed="' + (F.fase === k) + '">' + t + '</button>').join('') + '</div>';
-  h += '<div class="label">Tipo de aula</div><div class="chips wrapdesk">' + Object.keys(TIPOL).map((k) => '<button class="chip" data-tipo="' + k + '" aria-pressed="' + (F.tipos.indexOf(k) >= 0) + '">' + TIPOL[k] + '</button>').join('') + '</div>';
+  h += '<div class="label">Tipo de objetivo</div><div class="chips wrapdesk">' + Object.keys(TIPOL).map((k) => '<button class="chip" data-tipo="' + k + '" aria-pressed="' + (F.tipos.indexOf(k) >= 0) + '">' + TIPOL[k] + '</button>').join('') + '</div>';
   h += '<div class="row" style="margin-top:12px">' +
     '<div class="seg" role="group" aria-label="Modalidade">' + [['todas', 'Todas'], ['kimono', 'Só kimono'], ['nogi', 'Só NO GI']].map(([k, t]) => '<button data-mod="' + k + '" aria-pressed="' + (F.mod === k) + '">' + t + '</button>').join('') + '</div>' +
     '<select id="ftec" aria-label="Técnica"><option value="">Todas as técnicas</option>' + Object.keys(TECL).map((k) => '<option value="' + k + '"' + (F.tec === k ? ' selected' : '') + '>' + TECL[k] + '</option>').join('') + '</select>' +
@@ -432,7 +489,7 @@ function vFoco() {
     '<label class="opt"><input type="checkbox" id="fnov"' + (F.novas ? ' checked' : '') + '> Só novas (' + NOVA_DIAS + ' dias)</label>' +
     '<label class="opt"><input type="checkbox" id="ffav"' + (F.fav ? ' checked' : '') + '> ★ Só favoritas (' + nFav() + ')</label></div>';
   h += '<input type="search" id="fq" placeholder="Buscar por título, curso, módulo ou professor" value="' + esc(F.q) + '" aria-label="Buscar">';
-  h += '<div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Visão"><button data-vista="lista" aria-pressed="' + (F.vista === 'lista') + '">Lista de estudo</button><button data-vista="etapas" aria-pressed="' + (F.vista === 'etapas') + '">Por etapa</button><button data-vista="mesmo" aria-pressed="' + (F.vista === 'mesmo') + '">Mesmo jogo</button></div></div>';
+  h += '<div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Visão"><button data-vista="lista" aria-pressed="' + (F.vista === 'lista') + '">Lista de estudo</button><button data-vista="etapas" aria-pressed="' + (F.vista === 'etapas') + '">Por etapa</button><button data-vista="posetapa" aria-pressed="' + (F.vista === 'posetapa') + '">Por posição e etapa</button><button data-vista="mesmo" aria-pressed="' + (F.vista === 'mesmo') + '">Mesmo jogo</button></div></div>';
   h += caixaDicasFoco();
   h += '<div id="res">' + resultadoFoco() + '</div>';
   return h;
@@ -453,21 +510,22 @@ function etapaDe(x) { for (let i = 1; i < ETAPAS.length; i++) if (ETAPAS[i][1].s
 function ordenarPorEtapa(a) { const o = ordenar(a); const pos = new Map(o.map((x, i) => [x.id, i])); return o.sort((p, q) => (etapaDe(p) - etapaDe(q)) || (pos.get(p.id) - pos.get(q.id))); }
 const LIM_ETAPA = {};
 // Quadro kanban: uma coluna por etapa, lado a lado; rola para o lado quando não cabe
-function blocosEtapa(a, extra, limitar) {
+function blocosEtapa(a, extra, limitar, pk) {
+  pk = pk || '';
   const g = ETAPAS.map(() => []);
   a.forEach((x) => g[etapaDe(x)].push(x));
   let h = '', n = 0;
   g.forEach((xs, i) => {
     if (!xs.length) return;
     n++;
-    const vistas = xs.filter((x) => S.prog[x.id]).length, tot = xs.reduce((s2, x) => s2 + (x.min || 0), 0), lim = limitar ? LIM_ETAPA[i] || 12 : 1e9;
+    const vistas = xs.filter((x) => S.prog[x.id]).length, tot = xs.reduce((s2, x) => s2 + (x.min || 0), 0), lim = limitar ? LIM_ETAPA[pk + i] || 12 : 1e9;
     const pct = Math.round(100 * vistas / xs.length);
     h += '<section class="kcol" aria-label="' + n + '. ' + ETAPAS[i][0] + '"><header class="khead"><h3><span class="kn">' + n + '</span>' + ETAPAS[i][0] + '</h3>' +
       '<div class="kmeta">' + xs.length + ' aulas · ' + horas(tot) + ' · ' + vistas + ' vistas</div>' +
       '<div class="kbar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
-      (limitar ? '<button class="btn quiet" data-addetapa="' + i + '">+ Semana (' + xs.length + ')</button>' : '') + '</header>' +
+      (limitar ? '<button class="btn quiet" data-addetapa="' + i + '|' + esc(pk) + '">+ Semana (' + xs.length + ')</button>' : '') + '</header>' +
       '<div class="list">' + xs.slice(0, lim).map((x) => (extra ? extra(x) : card(x))).join('') + '</div>' +
-      (xs.length > lim ? '<button class="btn kmais" data-maiset="' + i + '">Mostrar mais ' + (xs.length - lim) + '</button>' : '') + '</section>';
+      (xs.length > lim ? '<button class="btn kmais" data-maiset="' + i + '|' + esc(pk) + '">Mostrar mais ' + (xs.length - lim) + '</button>' : '') + '</section>';
   });
   return '<div class="kanban">' + h + '</div>';
 }
@@ -480,6 +538,72 @@ function vEtapas() {
   h += '<p class="note">Ordem para aprender a posição: fundamentos e conceitos, raspagem, defesa, passagem e depois o resto. Dentro de cada etapa: da faixa mais baixa para a mais alta, as mais curtas primeiro.' +
     (F.pos === 'todas' ? ' Escolha uma posição acima para estudar só ela.' : '') + '</p>';
   return h + blocosEtapa(a, null, true);
+}
+// Posição e etapa (pedido do Carlos, 01/12): primeiro a posição, dentro dela as etapas.
+// Aula com mais de uma posição aparece em cada uma delas.
+const ORDEM_POS = GRUPOS.reduce((o, g) => o.concat(g[1]), []);
+Object.keys(POSL).forEach((k) => { if (ORDEM_POS.indexOf(k) < 0) ORDEM_POS.push(k); });
+function posDe(x) { return x.pos.length ? x.pos : ['geral']; }
+function gruposPosicao(a, soPos) {
+  const g = new Map(ORDEM_POS.map((p) => [p, []]));
+  a.forEach((x) => posDe(x).forEach((p) => { if ((!soPos || p === soPos) && g.has(p)) g.get(p).push(x); }));
+  return ORDEM_POS.map((p) => [p, g.get(p)]).filter(([, xs]) => xs.length);
+}
+// ordem única (sem repetir): pela primeira posição da aula na ordem do app, depois etapa
+function ordenarPorPosEtapa(a) {
+  const o = ordenarPorEtapa(a), ix = new Map(o.map((x, i) => [x.id, i]));
+  const pp = (x) => Math.min.apply(null, posDe(x).map((p) => { const i = ORDEM_POS.indexOf(p); return i < 0 ? 999 : i; }));
+  return o.sort((p, q) => (pp(p) - pp(q)) || (ix.get(p.id) - ix.get(q.id)));
+}
+const POS_ABERTA = {};
+// fechado: mostra só o nome da posição e quantas aulas tem em cada etapa; toca para abrir
+function resumoEtapas(xs) {
+  const n = ETAPAS.map(() => 0);
+  xs.forEach((x) => n[etapaDe(x)]++);
+  return '<span class="petapas">' + ETAPAS.map((e, i) => (n[i] ? '<span>' + esc(e[0].replace(' e conceitos', '').replace(' e quedas', '')) + ' <b>' + n[i] + '</b></span>' : '')).join('') + '</span>';
+}
+function barraAbrir(ctx, n) {
+  if (n < 2) return '';
+  return '<div class="row pgtodas"><button class="btn quiet" data-pgtodas="' + ctx + '|1">Abrir todas</button><button class="btn quiet" data-pgtodas="' + ctx + '|0">Fechar todas</button></div>';
+}
+function blocosPosEtapa(a, extra, limitar, ctx, soPos) {
+  const gs = gruposPosicao(a, soPos);
+  return barraAbrir(ctx, gs.length) + gs.map(([p, xs]) => {
+    const k = ctx + '|' + p, aberta = !!POS_ABERTA[k];
+    const vistas = xs.filter((x) => S.prog[x.id]).length, tot = xs.reduce((s2, x) => s2 + (x.min || 0), 0);
+    const pct = Math.round(100 * vistas / xs.length);
+    return '<details class="pgrupo" data-pgk="' + esc(k) + '"' + (aberta ? ' open' : '') + '><summary><h3>' + esc(POSL[p] || p) + '</h3>' +
+      '<span class="kmeta">' + xs.length + ' aulas · ' + horas(tot) + ' · ' + vistas + ' vistas</span>' +
+      '<span class="kbar" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' + resumoEtapas(xs) + '</summary>' +
+      (limitar ? '<button class="btn quiet" data-addpos="' + esc(p) + '">+ Semana: toda a posição nesta ordem (' + xs.length + ')</button>' : '') +
+      blocosEtapa(ordenarPorEtapa(xs), extra, limitar, p) + '</details>';
+  }).join('');
+}
+function vPosEtapas() {
+  const a = filtrar(false);
+  const tot = a.reduce((s2, x) => s2 + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
+  let h = '<div class="sum"><div><b>' + a.length + ' aulas</b> <span class="note">' + horas(tot) + ' de vídeo · ' + vistas + ' vistas</span></div>' +
+    (a.length ? '<button class="btn primary" id="addall">Adicionar à semana nesta ordem' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
+  if (!a.length) return h + '<div class="empty">Nenhuma aula com esses filtros.</div>';
+  h += '<p class="note">Cada posição em um bloco; dentro dela, as etapas: fundamentos e conceitos, raspagem, defesa, passagem e depois o resto. Toque no nome da posição para abrir ou fechar.' +
+    (F.pos === 'todas' ? ' Aula de mais de uma posição aparece em cada uma.' : '') + '</p>';
+  return h + blocosPosEtapa(a, null, true, 'foco', F.pos === 'todas' ? null : F.pos);
+}
+// Filtros (fora jogo e posição) que podem zerar posições: para o aviso do Foco
+function filtrosQueZeram() {
+  const f = [];
+  if (F.mod === 'nogi') f.push('Só NO GI');
+  if (F.mod === 'kimono') f.push('Só kimono');
+  if (!F.outras) f.push('só a sua faixa ("Incluir outras faixas" desligado)');
+  if (F.fase) f.push('fase ' + FASES[F.fase]);
+  F.tipos.forEach((t) => f.push(TIPOL[t]));
+  if (F.tec) f.push(TECL[F.tec]);
+  if (F.con) f.push(CONL[F.con]);
+  if (F.novas) f.push('só novas');
+  if (F.fav) f.push('só favoritas');
+  if (F.hide) f.push('esconder assistidas');
+  if (F.q.trim()) f.push('busca "' + F.q.trim() + '"');
+  return f;
 }
 // Com busca digitada e filtros ligados, avisa que a busca está só dentro dos filtros
 function avisoBusca() {
@@ -498,7 +622,7 @@ function avisoBusca() {
   const tudo = L.filter((x) => achaTodas(textoDaAula(x), palavrasBusca(F.q))).length;
   return '<div class="alert info" style="margin:8px 0">Buscando só dentro de: <b>' + esc(f.join(', ')) + '</b>. Na biblioteca toda são ' + tudo + ' aulas com "' + esc(F.q.trim()) + '". <button class="btn" id="buscatudo">Buscar em tudo</button></div>';
 }
-function resultadoFoco() { return avisoBusca() + (F.vista === 'mesmo' ? vMesmoJogo() : F.vista === 'etapas' ? vEtapas() : vLista()); }
+function resultadoFoco() { return avisoBusca() + (F.vista === 'mesmo' ? vMesmoJogo() : F.vista === 'etapas' ? vEtapas() : F.vista === 'posetapa' ? vPosEtapas() : vLista()); }
 function vLista() {
   const a = ordenar(filtrar(false));
   const tot = a.reduce((s, x) => s + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
@@ -538,8 +662,8 @@ let semOrdem = lsGet('semOrdem', 'fila');
 function vSemana() {
   const a = S.queue.map((id) => BYID.get(id)).filter(Boolean);
   const tot = a.reduce((s, x) => s + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
-  let h = '<h2 class="h">Plano da semana</h2><div class="row" style="margin:6px 0 4px"><div class="seg" role="group" aria-label="Ordem da semana">' + [['fila', 'Na ordem em que entraram'], ['etapas', 'Por etapa']].map(([k, t]) => '<button data-semord="' + k + '" aria-pressed="' + (semOrdem === k) + '">' + t + '</button>').join('') + '</div></div>' +
-    '<p class="note">' + (semOrdem === 'etapas' ? 'Fundamentos e conceitos, raspagem, defesa, passagem e depois o resto.' : 'As aulas que você separou no Foco, na ordem em que entraram.') + '</p>';
+  let h = '<h2 class="h">Plano da semana</h2><div class="row" style="margin:6px 0 4px"><div class="seg" role="group" aria-label="Ordem da semana">' + [['fila', 'Na ordem em que entraram'], ['etapas', 'Por etapa'], ['posetapa', 'Por posição e etapa']].map(([k, t]) => '<button data-semord="' + k + '" aria-pressed="' + (semOrdem === k) + '">' + t + '</button>').join('') + '</div></div>' +
+    '<p class="note">' + (semOrdem === 'etapas' ? 'Fundamentos e conceitos, raspagem, defesa, passagem e depois o resto.' : semOrdem === 'posetapa' ? 'Cada posição em um bloco e, dentro dela, as etapas. Aula de mais de uma posição aparece em cada uma.' : 'As aulas que você separou no Foco, na ordem em que entraram.') + '</p>';
   h += '<div class="tiles"><div class="tile"><b>' + a.length + '</b><span>aulas na fila</span></div><div class="tile"><b>' + vistas + '</b><span>já vistas</span></div><div class="tile"><b>' + horas(tot) + '</b><span>tempo total</span></div></div>';
   if (!a.length) return h + '<div class="empty">A fila está vazia. No Foco, escolha uma posição e toque em "+ Semana" ou "Adicionar à semana".</div>';
   // gráfico resumido da fila: vistas / na fila, por jogo e por fase
@@ -552,7 +676,7 @@ function vSemana() {
   });
   h += '<div class="resumo"><div><div class="label">Por jogo</div>' + barras(jw, JOGOS, '', Object.keys(JOGOS)) + '</div>' +
     '<div><div class="label">Por fase</div>' + barras(fw, Object.assign({ base: 'Conceito/drill' }, FASES), '', ['defesa', 'controle', 'ataque', 'base']) + '</div>' +
-    '<div><div class="label">Por tipo de aula</div>' + barras(tw, TIPOL, '', Object.keys(TIPOL)) + '</div></div>';
+    '<div><div class="label">Por tipo de objetivo</div>' + barras(tw, TIPOL, '', Object.keys(TIPOL)) + '</div></div>';
   const kimNoGi = F.mod === 'nogi' ? a.filter((x) => x.mod === 'k') : [];
   if (kimNoGi.length) h += '<div class="alerts"><div class="alert"><strong>Filtro NO GI ligado:</strong> ' + kimNoGi.length + (kimNoGi.length === 1 ? ' aula da fila depende' : ' aulas da fila dependem') + ' de kimono. Cada uma mostra uma alternativa sem kimono.</div></div>';
   h += '<div class="row" style="margin-bottom:10px"><button class="btn" id="clrdone"' + (vistas ? '' : ' disabled') + '>Tirar as vistas (' + vistas + ')</button><button class="btn danger" id="clrall">Limpar a fila</button></div>';
@@ -564,7 +688,7 @@ function vSemana() {
          : 'Não achei uma aula NO GI com a mesma posição e o mesmo tipo.') + '</div>';
     return card(x, av);
   };
-  h += semOrdem === 'etapas' ? blocosEtapa(ordenarPorEtapa(a), cartaoSemana, false) : '<div class="list">' + a.map(cartaoSemana).join('') + '</div>';
+  h += semOrdem === 'etapas' ? blocosEtapa(ordenarPorEtapa(a), cartaoSemana, false) : semOrdem === 'posetapa' ? blocosPosEtapa(a, cartaoSemana, false, 'semana') : '<div class="list">' + a.map(cartaoSemana).join('') + '</div>';
   return h;
 }
 // ---------------- Cursos ----------------
@@ -717,7 +841,7 @@ function vPainel() {
   L.forEach((x) => { const v = S.prog[x.id]; new Set(x.jp.map((k) => k.split('|')[0])).forEach((j) => { const m = jm[j] || (jm[j] = { n: 0, d: 0 }); m.n++; if (v) m.d++; }); });
   h += '<h2 class="h">Por jogo</h2><p class="note">Toque numa barra para abrir o jogo no Foco.</p>' + barras(jm, JOGOS, 'jogo', Object.keys(JOGOS));
   h += '<h2 class="h">Por posição</h2><p class="note">Aulas vistas de cada posição. Uma aula conta em todas as posições que cobre. Toque numa barra para abrir a posição no Foco.</p>' + barras(pm, POSL, 'pos');
-  h += '<h2 class="h">Por tipo de aula</h2>' + barras(tm, TIPOL, 'tipo');
+  h += '<h2 class="h">Por tipo de objetivo</h2>' + barras(tm, TIPOL, 'tipo');
   const cm = {};
   L.forEach((x) => { const v = S.prog[x.id]; x.con.forEach((k) => { const m = cm[k] || (cm[k] = { n: 0, d: 0 }); m.n++; if (v) m.d++; }); });
   h += '<h2 class="h">Por conceito</h2><p class="note">Aulas que trabalham cada conceito, de qualquer posição. Só conta o que está no título ou que você marcou no Editar.</p>' + barras(cm, CONL, 'con');
@@ -802,6 +926,274 @@ const DICAS_INICIAIS = [
   { id: 'd-cotovelos', sit: 'Por baixo (guarda, meia guarda, cem quilos, montada)', faca: 'Cotovelos fechados, colados no corpo', pq: 'Sem espaço entre o braço e o corpo ele não passa o braço nem isola o seu', fase: 'defesa', con: ['compactacao', 'estrutura'], star: true },
   { id: 'd-postura-gf', sit: 'Dentro da guarda fechada, eu por cima', faca: 'Cabeça e coluna eretas, quadril para a frente', pq: 'Com a postura quebrada ele controla e ataca à vontade', pos: ['guarda-fechada'], fase: 'defesa', con: ['postura'], star: true },
 ];
+// Pacotes de registros trazidos de fora (ex.: planilha do Google). Cada um entra uma vez por conta/navegador (marca em S.imp).
+const PACOTES = [{
+    "id": "planilha-aba28-2026-12-01",
+    "aviso": "golpes da planilha (aba 28) entraram em Treinos",
+    "dicas": [
+      {
+        "id": "p28-1",
+        "data": "2026-09-14",
+        "sei": true,
+        "sit": "Guarda fechada, eu por baixo",
+        "pos": [
+          "guarda-fechada"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "estrangulamento"
+        ],
+        "fase": "ataque",
+        "con": [
+          "pegada"
+        ],
+        "faca": "Estrangulamento de lapela da guarda fechada (cross collar choke)\n1ª mão: 4 dedos para dentro, polegar para fora, bem funda na lapela, até a altura da nuca/etiqueta do kimono.\n2ª mão: cruza por cima (ou por baixo) do seu braço e pega a lapela do outro lado. Não precisa ser funda: serve para travar o pano.\nFinalização: cotovelos para as suas costelas, punhos em extensão (como quem acelera uma moto), trazendo a testa dele para o seu peito. Nunca abrir os cotovelos.",
+        "pq": "O osso do punho na carótida é o que estrangula, não a força do aperto. Foi a sua primeira finalização: na 2ª aula, num faixa-azul.",
+        "yt": [
+          {
+            "v": "allY9gtv3T8"
+          }
+        ],
+        "liga": [
+          {
+            "id": "p28-7",
+            "se": "ele estica o braço para se afastar"
+          }
+        ]
+      },
+      {
+        "id": "p28-2",
+        "data": "2026-09-14",
+        "sei": true,
+        "sit": "Guarda fechada, eu por baixo",
+        "pos": [
+          "guarda-fechada"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "estrangulamento",
+          "armlock"
+        ],
+        "fase": "ataque",
+        "con": [
+          "pegada"
+        ],
+        "faca": "Estrangulamento com lapela na guarda fechada que vira armlock\nO combo: você ataca o estrangulamento com a lapela; quando ele defende, o braço fica exposto e vira armlock.\n1. Pega a lapela com a mão direita e passa por trás do ombro dele.\n2. Pega a lapela pela frente do pescoço, com o braço direito.\n3. Entra com o braço esquerdo como se fosse estrangular.\n4. Se ele defende (esticando o braço para tirar sua mão do pescoço), o braço exposto vira armlock.",
+        "pq": "Armadilha de duas pontas com o armlock (golpe 7): a mesma pegada de gola, nos dois sentidos. Se ele defende um, você tem o outro.",
+        "yt": [
+          {
+            "v": "CuvN0sw6dpo"
+          }
+        ],
+        "liga": [
+          {
+            "id": "p28-7",
+            "se": "ele defende o estrangulamento esticando o braço"
+          }
+        ]
+      },
+      {
+        "id": "p28-4",
+        "data": "2026-09-23",
+        "sei": true,
+        "sit": "Cem quilos / kesa gatame, eu por cima",
+        "pos": [
+          "cem-kg"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "estrangulamento"
+        ],
+        "fase": "ataque",
+        "con": [
+          "pegada"
+        ],
+        "faca": "Cross lapel choke do kuzure kesa gatame\n1. Você por cima, nos 100 kg.\n2. Sai dos 100 kg e vira para o kuzure kesa gatame.\n3. Puxa a SUA própria lapela.\n4. Passa a lapela pela frente do pescoço dele.\n5. Pega a ponta da lapela com a mão direita.\n6. Vira o corpo para a direita, na direção do quadril dele: é aqui que estrangula.",
+        "pq": "Usa a sua lapela, não a dele, então ele não consegue estourar a pegada. A finalização vem da rotação do corpo, não do braço.",
+        "yt": [
+          {
+            "v": "SaDBP5cNA3M"
+          },
+          {
+            "v": "NYRsgSBxG2Q"
+          }
+        ]
+      },
+      {
+        "id": "p28-5",
+        "data": "2026-09-25",
+        "sei": true,
+        "sit": "Cem quilos, eu por cima",
+        "pos": [
+          "cem-kg"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "estrangulamento"
+        ],
+        "fase": "ataque",
+        "con": [
+          "pegada"
+        ],
+        "faca": "Estrangulamento de gola direto do 100 kg\nMonta a pegada de lapela ainda nos 100 kg. Se ele aguenta a pressão e não vira, estrangula ali mesmo, sem girar para o kesa gatame.\nSaiu num rola de mais de 5 min, depois de já ter finalizado uma vez na mesma sessão.\nAinda sem vídeo de referência: quando achar um, cole o link aqui.",
+        "pq": "Uma pegada de gola no 100 kg, várias saídas conforme a reação dele.",
+        "liga": [
+          {
+            "id": "p28-4",
+            "se": "ele vira de frente para escapar"
+          }
+        ]
+      },
+      {
+        "id": "p28-6",
+        "data": "2026-10-05",
+        "sei": false,
+        "sit": "Guarda fechada, eu por baixo",
+        "pos": [
+          "guarda-fechada"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "omoplata"
+        ],
+        "fase": "ataque",
+        "faca": "Omoplata\nAtaca o OMBRO: é a resposta para quando ele puxa o braço de volta e esconde.\nAprendida no drill de segunda: omoplata, triângulo e armlock encadeados.",
+        "pq": "Se ele puxa o braço, o ombro fica exposto. A omoplata ataca o ombro, não o cotovelo.",
+        "yt": [
+          {
+            "v": "yYMihbfBFCA"
+          }
+        ],
+        "liga": [
+          {
+            "id": "p28-7",
+            "se": "ele defende a omoplata rolando"
+          }
+        ]
+      },
+      {
+        "id": "p28-7",
+        "data": "2026-10-16",
+        "sei": true,
+        "sit": "Guarda fechada, eu por baixo",
+        "pos": [
+          "guarda-fechada"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "armlock"
+        ],
+        "fase": "ataque",
+        "con": [
+          "pegada"
+        ],
+        "faca": "Armlock da guarda fechada\n1. Isca: pegada CRUZADA na gola, perto da etiqueta, como se fosse estrangular. Ele reage à ameaça errada.\n2. Pega a MANGA por cima do PUNHO de um braço.\n3. Com a outra mão, pega o pano de trás do COTOVELO dele (perto do tríceps, de preferência na costura) e PUXA.\n4. A perna do lado do braço que você pegou vai no QUADRIL dele, para ele não puxar o braço de volta.\n5. Ao pôr o pé no quadril, sobe a outra perna no OMBRO, chutando para o lado, como no triângulo. A cabeça dele vai para o lado contrário.\n6. Se estiver muito colado, empurra a cabeça dele e passa a perna.\n7. Mantém a pegada da manga e sobe o quadril.\n8. Com a outra mão, põe o punho dele para baixo e sobe o quadril. Ideal: polegar dele para cima.\nVariação com lapela (quando a entrada normal não está disponível):\n1. Tira a lapela e passa pela frente do braço dele.\n2. Ele vai querer passar o braço por cima, de volta.\n3. Aí você passa a lapela por trás do cotovelo dele, travando o braço.\n4. Com o braço travado, faz o armlock.\n5. Se ele perceber o armlock, traz ele para perto e passa a lapela no pescoço: o armlock vira estrangulamento.",
+        "pq": "É a resposta para quando ele estica o braço para se afastar. Ensinada pelo professor em 16/10.",
+        "yt": [
+          {
+            "v": "L9Bwp3l-IXU"
+          },
+          {
+            "v": "bkMUBlqh27g"
+          },
+          {
+            "v": "TUG66clvqyw"
+          },
+          {
+            "v": "d1OFQNCB4MQ"
+          },
+          {
+            "v": "iPnQx-6RYpU"
+          }
+        ],
+        "liga": [
+          {
+            "id": "p28-6",
+            "se": "ele puxa o braço de volta e esconde"
+          },
+          {
+            "id": "p28-8",
+            "se": "ele fica com um braço dentro e um fora"
+          }
+        ]
+      },
+      {
+        "id": "p28-8",
+        "data": "2026-10-05",
+        "sei": false,
+        "sit": "Guarda fechada, eu por baixo",
+        "pos": [
+          "guarda-fechada"
+        ],
+        "tipo": [
+          "finalizacao"
+        ],
+        "tec": [
+          "triangulo"
+        ],
+        "fase": "ataque",
+        "faca": "Triângulo\nSai quando ele fica com UM braço dentro e um fora. A perna entra no mesmo lugar da omoplata e do armlock; o que muda é o que você ataca depois.\nCom 133 kg e o seu alcance de perna, fechar o triângulo é mais difícil. Treine, mas não force: você tem omoplata e armlock na mesma posição.\nOs links dos 2 vídeos (Triângulo e Triângulo - short) não estavam na planilha.",
+        "pq": "Aprendido no drill de segunda, encadeado com omoplata e armlock."
+      },
+      {
+        "id": "p28-9",
+        "data": "2026-10-19",
+        "sei": false,
+        "sit": "Guarda De La Riva, eu por baixo",
+        "pos": [
+          "de-la-riva"
+        ],
+        "tipo": [
+          "raspagem"
+        ],
+        "con": [
+          "alavanca",
+          "base"
+        ],
+        "faca": "Raspagem da De La Riva: chute no joelho contrário (na aula chamaram de \"passagem de De La Riva\")\n1. A perna da De La Riva (o gancho) chuta o JOELHO CONTRÁRIO dele.\n2. No momento do chute, põe o pé DIREITO no chão: é a sua base.\n3. Empurra ele para trás com o braço esticado.\n4. E raspa.\nA confirmar na aula: se o pé direito vai no chão, o gancho é a perna esquerda.\nTornozelo: se der desconforto no gancho, avise o professor e não force.",
+        "pq": "Três forças ao mesmo tempo: o gancho tira a base dele, o braço esticado empurra o tronco e o pé no chão te dá base para girar. É de alavanca, não de força.",
+        "yt": [
+          {
+            "v": "sNN8l6ldKLU"
+          },
+          {
+            "v": "-bUYXOov3g0"
+          }
+        ]
+      }
+    ]
+  },
+  // 01/12: o que uma aba antiga apagou às 22:35 (ver salvar(): agora as abas não se sobrescrevem)
+  {"id":"recupera-2026-12-01","aviso":"registro(s) recuperado(s): a dica de defesa de armlock que tinha sumido","dicas":[{"id":"dmx5fpxvhqudz","tt":"2026-12-01","k":"tecnica","sit":"Defesa de armlock na guarda fechada passando a guarda","faca":"Defesa de arm lock na guarda fechada passando a guarda. \n\n*Primeiro princípio*:\nele quer esticar meu braço, certo? Então esse braço sempre vai vir na dobra do bíceps \n\n*Segundo princípio*\n\nquando ele passa a perna, ele vai forçar pra trás. Se eu ficar ajoelhado, a chance de eu cair é muito grande, tá? Então vou fazer em único movimento, tá? Essa dobra do braço aqui e a perna, elas têm que subir simultaneamente na hora que ele passa a perna. \n\nTerceiro \nAgora um detalhe muito importante é o polegar dentro da gola, certo?  Vou começar a pôr toda a pressão, todo o meu peso no pescoço.\n\ntranco pra remover braço pego","pq":"","pos":["guarda-fechada"],"fase":"defesa","con":[],"tec":["armlock"],"tipo":["passagem","defesa"],"star":false,"refs":[{"aula":"ppl4ICzss","ts":10,"fim":108}],"orig":"","data":"","prof":"","sei":false,"yt":[],"img":[],"liga":[],"cx":0,"prox":"","criada":"2026-12-01"}],"prog":{"ppl4ICzss":"2026-12-01","puc2PmC36":"2026-12-01"},"fav":{"yHiFE0b3s":"2026-12-01"},"curr":{"df-armlock":"a"}}];
+function aplicarPacotes() {
+  let n = 0, aviso = '';
+  PACOTES.forEach((p) => {
+    if (S.imp.indexOf(p.id) >= 0) return;
+    p.dicas.forEach((d) => {
+      if (S.dicas.some((x) => x.id === d.id)) return;
+      const nd = normDica(Object.assign({ k: 'tecnica', orig: 'treino', criada: hoje() }, d));
+      if (nd) { S.dicas.push(nd); n++; }
+    });
+    // aulas vistas, favoritas e itens do currículo: só entram se ainda não tiverem valor
+    if (p.prog) Object.keys(p.prog).forEach((k) => { if (!S.prog[k]) S.prog[k] = p.prog[k]; });
+    if (p.fav) Object.keys(p.fav).forEach((k) => { if (!S.fav[k]) S.fav[k] = p.fav[k]; });
+    if (p.curr) Object.keys(p.curr).forEach((k) => { if (!S.curr[k]) S.curr[k] = p.curr[k]; });
+    S.imp.push(p.id); aviso = p.aviso;
+  });
+  if (aviso) { salvar(); if (n) setTimeout(() => toast(n + ' ' + aviso), 600); }
+}
 function semearDicas() {
   if (S.dseed) return;
   DICAS_INICIAIS.forEach((d) => { if (!S.dicas.some((x) => x.id === d.id)) S.dicas.push(normDica(Object.assign({ criada: hoje(), prox: hoje() }, d))); });
@@ -811,13 +1203,21 @@ function addDias(n) { const d = new Date(); d.setDate(d.getDate() + n); return d
 function dicaVence(d) { return d.star && (!d.prox || d.prox <= hoje()); }
 function dicasHoje() { return S.dicas.filter(dicaVence); }
 function dicaPorId(id) { return S.dicas.find((x) => x.id === id); }
+// aceita o tempo do jeito que ele digitar: 1:10, 1.10, 1,10, 1 10, 110, 1m10, 1 min e 10, 70 (segundos), 1:70 (= 2:10)
 function parseTempo(s) {
-  s = String(s || '').trim(); if (!s) return null;
-  const p = s.split(':').map((v) => +v);
-  if (p.length > 3 || p.some((v) => !(v >= 0))) return null;
-  return p.reduce((a, v) => a * 60 + v, 0);
+  s = String(s || '').trim().toLowerCase().replace(/\be\b/g, ' ').trim(); if (!s) return null;
+  if (/[a-z]/.test(s)) {
+    const u = s.match(/^(?:(\d+)\s*h[a-z]*\s*)?(?:(\d+)\s*m[a-z]*\s*)?(?:(\d+)\s*s[a-z]*)?\s*(\d+)?$/);
+    if (!u || !(u[1] || u[2] || u[3])) return null;
+    return (+u[1] || 0) * 3600 + (+u[2] || 0) * 60 + (+u[3] || 0) + (+u[4] || 0);
+  }
+  let p = s.split(/\s*[:.,;'"]\s*|\s+/).filter((v) => v !== '');
+  if (p.length === 1 && /^\d{3,6}$/.test(p[0])) { const d = p[0]; p = d.length > 4 ? [d.slice(0, -4), d.slice(-4, -2), d.slice(-2)] : [d.slice(0, -2), d.slice(-2)]; } // 110 = 1:10
+  if (!p.length || p.length > 3 || p.some((v) => !/^\d+$/.test(v))) return null;
+  return p.reduce((a, v) => a * 60 + +v, 0);
 }
-const FD = { so: lsGet('dicasSo', 'star'), pos: '', k: '', tec: '', vista: 'lista' };
+// a aba Dicas sempre abre em "Todas" (lembrar o "★ Estrela" fazia dicas sem estrela parecerem sumidas — 01/12)
+const FD = { so: 'todas', pos: '', obj: '', k: '', tec: '', vista: 'colunas', q: '', col: lsGet('dicasCol', 'pos') === 'obj' ? 'obj' : 'pos' }; // abre "Lado a lado" (uma coluna por posição)
 let REV = null; // revisão em andamento: { fila: [ids], mostrar, feitas, fim }
 let ASSETS = null; // armazenamento de imagens (só no app publicado, para quem pode editar)
 let ASSETS_TENTOU = false; // já perguntou à plataforma (para avisar quando o envio não está disponível)
@@ -834,11 +1234,12 @@ function todos(g) { return Object.assign({}, MAPA[g], S.custom[g]); }
 function onde(d) { return d.pos.length ? d.pos.map((p) => rotulo('pos', p)).join(', ') : 'Qualquer posição'; }
 function ehDrill(k) { return k.indexOf('drill') === 0; }
 function curtoTxt(t) { return t.length > 50 ? t.slice(0, 48) + '…' : t; }
-function curto(d) { return d.faca.length > 70 ? d.faca.slice(0, 68) + '…' : d.faca; }
+function curto(d) { const t = d.faca.split('\n')[0]; return t.length > 70 ? t.slice(0, 68) + '…' : t; }
 function vemDe(d) { const r = []; S.dicas.forEach((o) => o.liga.forEach((l) => { if (l.id === d.id) r.push({ d: o, se: l.se }); })); return r; }
 function tagsDica(d) {
   const t = [];
   if (d.sei) t.push('<span class="tag vis">✓ Sei fazer</span>');
+  if (d.tt && tab !== 'testado') t.push('<a class="tag" href="#testado">🥋 Testado no treino</a>');
   if (d.orig === 'treino') t.push('<span class="tag treino">Treino' + (d.data ? ' ' + dataBR(d.data).slice(0, 5) : '') + (d.prof ? ' · ' + esc(d.prof) : '') + '</span>');
   if (d.k !== 'dica') t.push('<span class="tag kind">' + KINDL[d.k] + '</span>');
   d.tipo.forEach((k) => t.push('<span class="tag">' + esc(rotulo('tipo', k)) + '</span>'));
@@ -871,7 +1272,7 @@ function linkRef(r, i, d) {
     : ' <a class="btn quiet pc-only" href="http://localhost:' + PORTA_LOCAL + '/abrir?' + q + '" target="_blank" rel="noopener">' + rot + ' no PC</a>';
   const pv = previa(r, x, (d ? d.id : '') + '|' + i);
   return '<li class="ref">' + pv.botao + '<div>' + (r.ts != null ? '<b>' + trechoTxt(r) + '</b> · ' : '') + '<a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.t) + '</a>' +
-    ' <span class="note">· ' + esc(x.c) + '</span>' + abrir + '</div>' + pv.video + '</li>';
+    ' <span class="note">· ' + esc(x.c) + '</span>' + abrir + ' ' + botaoSemana(x.id) + '</div>' + pv.video + '</li>';
 }
 // aceita youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/ e o tempo (t=80, t=1m20s, start=80)
 // vários links colados de uma vez: um por linha, separados por espaço, vírgula, ou até grudados
@@ -950,13 +1351,11 @@ function ligacoes(d) {
 }
 function dominio(d) { return '<span class="dom" title="Quanto você já sabe esta dica" aria-label="Domínio ' + d.cx + ' de 5">' + [1, 2, 3, 4, 5].map((i) => '<i' + (i <= d.cx ? ' class="on"' : '') + '></i>').join('') + '</span>'; }
 function itemDica(d) {
-  return '<article class="dica' + (d.star ? ' star' : '') + '" id="dica-' + esc(d.id) + '" data-dica="' + esc(d.id) + '">' +
-    '<button class="estrela" data-da="star" aria-pressed="' + d.star + '" aria-label="' + (d.star ? 'Tirar das dicas-estrela' : 'Marcar como dica-estrela') + '" title="Dica-estrela: hábito para decorar">' + (d.star ? '★' : '☆') + '</button>' +
+  return '<article class="dica" id="dica-' + esc(d.id) + '" data-dica="' + esc(d.id) + '">' +
     '<div class="dbody">' + (d.sit ? '<p class="sit">' + esc(d.sit) + '</p>' : '') +
     '<p class="faca">' + esc(d.faca) + '</p>' + (d.pq ? '<p class="pq">Por quê: ' + esc(d.pq) + '</p>' : '') +
     imagens(d) + '<div class="tags">' + tagsDica(d) + '</div>' + linkAula(d) + linksYoutube(d) +
     (!d.yt.length || (!d.refs.length && d.orig !== 'treino') ? '<p class="falta">Falta ' + (!d.refs.length && d.orig !== 'treino' && !d.yt.length ? 'ligar a aula e o link do YouTube' : !d.yt.length ? 'o link do YouTube' : 'ligar a aula') + ' · <button class="lk" data-da="ed">completar</button></p>' : '') + ligacoes(d) +
-    (d.star ? '<p class="note">' + dominio(d) + (dicaVence(d) ? 'revisar hoje' : 'próxima revisão em ' + dataBR(d.prox)) + '</p>' : '') +
     '<div class="dacts"><button class="btn quiet" data-da="ed">Editar</button><button class="btn quiet" data-da="prox">+ Próximo passo</button>' +
     '<button class="btn quiet sei" data-da="sei" aria-pressed="' + d.sei + '">' + (d.sei ? '✓ Sei fazer' : 'Sei fazer?') + '</button></div>' +
     '</div></article>';
@@ -971,6 +1370,7 @@ function vTreinos() {
   h += '<div class="decorar"><div><b>Rotina da semana</b><p class="note">' + (estaSemana.length
     ? 'Esta semana: ' + estaSemana.length + (estaSemana.length > 1 ? ' registros' : ' registro') + '. Depois de cada treino, anote o que o professor ensinou.'
     : 'Nada registrado nesta semana (desde ' + dataBR(seg0).slice(0, 5) + '). Depois do treino, anote o que o professor ensinou: posição, técnica, detalhes.') + '</p></div></div>';
+  h += cartaoTestado();
   h += cartaoCrono();
   // o que já sei fazer, por posição (de qualquer origem: treino, curso ou dica)
   const sei = S.dicas.filter((d) => d.sei);
@@ -997,47 +1397,87 @@ function vTreinos() {
 }
 function passaFiltroDica(d) {
   return (FD.so !== 'star' || d.star) && (FD.so !== 'sei' || d.sei) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : FD.k === 'treino' ? d.orig === 'treino' : d.k === FD.k)) && (!FD.tec || d.tec.indexOf(FD.tec) >= 0) &&
-    (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0));
+    (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0)) &&
+    (!FD.obj || (FD.obj === '-' ? !d.tipo.length : d.tipo.indexOf(FD.obj) >= 0));
 }
 function vDicas() {
-  if (REV) return vRevisao();
-  const vence = dicasHoje(), stars = S.dicas.filter((d) => d.star);
-  let h = '<div class="sum"><div><b>' + S.dicas.length + ' dicas</b> <span class="note">' + stars.length + ' estrela</span></div><button class="btn primary" id="dnova">+ Nova dica</button></div>';
-  h += '<p class="note">Aqui ficam os hábitos (★ para decorar), as técnicas e os drills que você tirou das aulas. Dentro de uma aula, use "+ Dica" para salvar o trecho do vídeo. Ligue uma dica à outra com "+ Próximo passo" para montar sequências, como guarda fechada → omoplata → armlock.</p>';
-  if (!stars.length) h += '<div class="decorar"><div><b>Nenhuma dica-estrela ainda</b><p class="note">Toque na ☆ de uma dica para ela entrar na revisão.</p></div></div>';
-  else if (vence.length) h += '<div class="decorar"><div><b>' + vence.length + (vence.length > 1 ? ' dicas-estrela' : ' dica-estrela') + ' para revisar hoje</b><p class="note">Leia a situação, diga o que fazer e confira.</p></div><button class="btn primary" id="drev">Revisar agora</button></div>';
-  else {
-    const prox = stars.map((d) => d.prox).filter(Boolean).sort()[0];
-    h += '<div class="decorar"><div><b>Revisão de hoje feita</b><p class="note">' + (prox ? 'A próxima é em ' + dataBR(prox) + '. ' : '') + 'Dá para revisar todas mesmo assim.</p></div><button class="btn" id="drevall">Revisar todas</button></div>';
-  }
+  let h = '<div class="sum"><div><b>' + S.dicas.length + ' dicas</b></div><button class="btn primary" id="dnova">+ Nova dica</button></div>';
+  h += '<p class="note">Aqui ficam as dicas, as técnicas e os drills que você tirou das aulas. Dentro de uma aula, use "+ Dica" para salvar o trecho do vídeo. Ligue uma dica à outra com "+ Próximo passo" para montar sequências, como guarda fechada → omoplata → armlock.</p>';
   const usadas = new Set(), tecs = new Set(); let gerais = false;
   S.dicas.forEach((d) => { if (!d.pos.length) gerais = true; d.pos.forEach((p) => usadas.add(p)); d.tec.forEach((k) => tecs.add(k)); });
   const ordemPos = Object.keys(todos('pos')).filter((p) => usadas.has(p));
-  h += '<div class="row" style="margin:14px 0 4px"><div class="seg" role="group" aria-label="Visão">' + [['lista', 'Lista'], ['seq', 'Sequências']].map(([k, t]) => '<button data-dvis="' + k + '" aria-pressed="' + (FD.vista === k) + '">' + t + '</button>').join('') + '</div>' +
-    '<div class="seg" role="group" aria-label="Quais dicas">' + [['star', '★ Estrela'], ['sei', '✓ Sei fazer'], ['todas', 'Todas']].map(([k, t]) => '<button data-dso="' + k + '" aria-pressed="' + (FD.so === k) + '">' + t + '</button>').join('') + '</div></div>' +
+  const objs = new Set(); let semObj = false; S.dicas.forEach((d) => { if (!d.tipo.length) semObj = true; d.tipo.forEach((k) => objs.add(k)); });
+  h += '<div class="row" style="margin:14px 0 4px"><div class="seg" role="group" aria-label="Visão">' + [['colunas', 'Lado a lado'], ['lista', 'Lista'], ['seq', 'Sequências']].map(([k, t]) => '<button data-dvis="' + k + '" aria-pressed="' + (FD.vista === k) + '">' + t + '</button>').join('') + '</div>' +
+    // lado a lado: colunas por posição ou por objetivo (pedido do Carlos, 01/12)
+    (FD.vista === 'colunas' ? '<div class="seg" role="group" aria-label="Colunas por">' + [['pos', 'Colunas por posição'], ['obj', 'Colunas por objetivo']].map(([k, t]) => '<button data-dcol="' + k + '" aria-pressed="' + (FD.col === k) + '">' + t + '</button>').join('') + '</div>' : '') +
+    '<div class="seg" role="group" aria-label="Quais dicas">' + [['todas', 'Todas'], ['sei', '✓ Sei fazer']].map(([k, t]) => '<button data-dso="' + k + '" aria-pressed="' + (FD.so === k) + '">' + t + '</button>').join('') + '</div></div>' +
     '<div class="row" style="margin:8px 0 4px"><select id="dk" aria-label="Tipo"><option value="">Dicas, técnicas e drills</option>' + [['dica', 'Só dicas'], ['tecnica', 'Só técnicas'], ['drill', 'Só drills'], ['treino', 'Só do treino']].map(([k, t]) => '<option value="' + k + '"' + (FD.k === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
     '<select id="dpos" aria-label="Posição"><option value="">Todas as posições</option>' + (gerais ? '<option value="-"' + (FD.pos === '-' ? ' selected' : '') + '>Qualquer posição</option>' : '') +
     ordemPos.map((p) => '<option value="' + p + '"' + (FD.pos === p ? ' selected' : '') + '>' + esc(rotulo('pos', p)) + '</option>').join('') + '</select>' +
+    '<select id="dobj" aria-label="Objetivo"><option value="">Todos os objetivos</option>' + (semObj ? '<option value="-"' + (FD.obj === '-' ? ' selected' : '') + '>Sem objetivo</option>' : '') +
+    Object.keys(todos('tipo')).filter((k) => objs.has(k)).map((k) => '<option value="' + k + '"' + (FD.obj === k ? ' selected' : '') + '>' + esc(rotulo('tipo', k)) + '</option>').join('') + '</select>' +
     (tecs.size ? '<select id="dtec" aria-label="Finalização"><option value="">Todas as finalizações</option>' + Object.keys(todos('tec')).filter((k) => tecs.has(k)).map((k) => '<option value="' + k + '"' + (FD.tec === k ? ' selected' : '') + '>' + esc(rotulo('tec', k)) + '</option>').join('') + '</select>' : '') + '</div>';
-  if (FD.vista === 'seq') return h + vSequencias();
-  const lista = S.dicas.filter(passaFiltroDica);
-  if (!lista.length) return h + '<div class="empty">' + (S.dicas.length ? 'Nenhuma dica com esse filtro. Tente "Todas".' : 'Nenhuma dica ainda. Use "+ Nova dica" ou o botão "+ Dica" em qualquer aula.') + '</div>';
+  // barra de busca (pedido do Carlos, 01/12): procura no texto, situação, por quê, posição, finalização, conceito, professor, aula ligada e categorias
+  h += '<div class="dbusca"><input type="search" id="dq" class="campo" placeholder="Buscar nas dicas: armlock, montada, pegada na gola..." value="' + esc(FD.q) + '" autocomplete="off" aria-label="Buscar nas dicas"></div>';
+  return h + '<div id="dres">' + resultadoDicas(ordemPos) + '</div>';
+}
+function textoDaDica(d) {
+  const aulas = d.refs.map((r) => { const x = BYID.get(r.aula); return x ? x.t + ' ' + x.c : ''; });
+  const cats = d.ttc.map((k) => (S.ttcats.find((c) => c.id === k) || {}).nome || '');
+  return textoBusca([d.sit, d.faca, d.pq, d.prof, KINDL[d.k] || '', FASES[d.fase] || ''].concat(d.pos.map((k) => rotulo('pos', k)), d.tec.map((k) => rotulo('tec', k)), d.con.map((k) => rotulo('con', k)), d.tipo.map((k) => rotulo('tipo', k)), aulas, cats).join(' | '));
+}
+function passaBuscaDica(d) { const q = String(FD.q || '').trim(); return !q || achaTodas(textoDaDica(d), palavrasBusca(q)); }
+function resultadoDicas(ordemPos) {
+  let h = '';
+  if (FD.vista === 'seq') return vSequencias();
+  const lista = S.dicas.filter((d) => passaFiltroDica(d) && passaBuscaDica(d));
+  const escondidas = S.dicas.length - lista.length, busca = String(FD.q || '').trim();
+  if (busca) h += '<p class="note" style="margin:6px 0">' + (lista.length ? lista.length + (lista.length > 1 ? ' dicas encontradas' : ' dica encontrada') : 'Nenhuma dica') + ' com "' + esc(busca) + '".</p>';
+  else if (escondidas) h += '<div class="alert" style="margin:8px 0"><span>' + escondidas + (escondidas > 1 ? ' dicas escondidas' : ' dica escondida') + ' pelo filtro' +
+    (FD.so === 'sei' ? ' "✓ Sei fazer"' : '') + '.</span> <button class="btn quiet" id="dtodas">Mostrar todas</button></div>';
+  if (!lista.length) return h + '<div class="empty">' + (busca ? 'Tente outra palavra' + (escondidas && S.dicas.filter(passaBuscaDica).length ? ', ou <button class="btn quiet" id="dtodas">tire os filtros</button>' : '') + '.' : S.dicas.length ? 'Nenhuma dica com esse filtro. Tente "Todas".' : 'Nenhuma dica ainda. Use "+ Nova dica" ou o botão "+ Dica" em qualquer aula.') + '</div>';
+  if (FD.vista === 'colunas') return h + colunasDicas(lista, ordemPos);
   // agrupa: primeiro as que valem em qualquer posição, depois por posição
   const grupos = new Map([['-', []]]); ordemPos.forEach((p) => grupos.set(p, []));
   lista.forEach((d) => { const k = FD.pos && FD.pos !== '-' ? FD.pos : (d.pos[0] || '-'); grupos.get(k).push(d); });
   grupos.forEach((ds, k) => {
     if (!ds.length) return;
-    ds.sort((a, b) => (b.star - a.star) || (a.criada < b.criada ? -1 : 1));
+    ds.sort((a, b) => (a.criada < b.criada ? -1 : 1));
     h += '<h3 class="dgrupo">' + (k === '-' ? 'Sempre (qualquer posição)' : esc(rotulo('pos', k))) + '</h3>' + ds.map(itemDica).join('');
   });
   return h;
 }
+// "Lado a lado" (pedido do Carlos, 01/12): uma coluna por posição, cartões curtos que abrem com um toque.
+// Uma dica com várias posições aparece em cada coluna. O que está aberto fica em DICA_ABERTA (sobrevive ao redesenho).
+const DICA_ABERTA = new Set();
+function colunasDicas(lista, ordemPos) {
+  // colunas por posição (FD.col 'pos') ou por objetivo (FD.col 'obj' = o "tipo de objetivo" da dica)
+  const porObj = FD.col === 'obj', campo = porObj ? 'tipo' : 'pos', escolhido = porObj ? FD.obj : FD.pos;
+  const ordem = porObj ? Object.keys(todos('tipo')) : ordemPos;
+  const cols = new Map(porObj ? [] : [['-', []]]); ordem.forEach((p) => cols.set(p, []));
+  if (porObj) cols.set('-', []); // "Sem objetivo" fica por último
+  lista.forEach((d) => (d[campo].length ? d[campo] : ['-']).forEach((p) => { if (!escolhido || escolhido === '-' || escolhido === p) { if (!cols.has(p)) cols.set(p, []); cols.get(p).push(d); } }));
+  let h = '<div class="kanban dcols">';
+  cols.forEach((ds, p) => {
+    if (!ds.length) return;
+    ds.sort((a, b) => (a.criada < b.criada ? 1 : a.criada > b.criada ? -1 : 0)); // mais novas em cima
+    h += '<section class="kcol"><div class="khead"><h3>' + (p === '-' ? (porObj ? 'Sem objetivo' : 'Qualquer posição') : esc(rotulo(campo, p))) + ' <small class="note">' + ds.length + '</small></h3></div><div class="list">' +
+      ds.map((d) => {
+        const tr = d.refs.find((r) => r.ts != null);
+        const meta = [d.k !== 'dica' ? KINDL[d.k] : '', d.fase ? FASES[d.fase] : ''].concat(porObj ? d.pos.map((k) => rotulo('pos', k)) : [], d.tec.map((k) => rotulo('tec', k)), tr ? '▶ ' + trechoTxt(tr) : '', d.sei ? '✓ Sei fazer' : '', d.orig === 'treino' ? 'Treino' : '').filter(Boolean);
+        return '<details class="dmini" data-dab="' + esc(d.id) + '"' + (DICA_ABERTA.has(d.id) ? ' open' : '') + '><summary><b>' + esc(curto(d)) + '</b>' +
+          (d.sit && d.sit !== curto(d) ? '<span class="note">' + esc(d.sit) + '</span>' : '') + (meta.length ? '<span class="dmeta">' + meta.map(esc).join(' · ') + '</span>' : '') + '</summary>' + itemDica(d) + '</details>';
+      }).join('') + '</div></section>';
+  });
+  return h + '</div>';
+}
+document.getElementById('main').addEventListener('toggle', (e) => { const d = e.target; if (d.classList && d.classList.contains('dmini')) { if (d.open) DICA_ABERTA.add(d.dataset.dab); else DICA_ABERTA.delete(d.dataset.dab); } }, true);
 // Sequências: cada dica que não vem de nenhuma outra abre uma árvore com os próximos passos
 function vSequencias() {
   const temEntrada = new Set(); S.dicas.forEach((d) => d.liga.forEach((l) => temEntrada.add(l.id)));
   const ligadas = S.dicas.filter((d) => d.liga.length || temEntrada.has(d.id));
   if (!ligadas.length) return '<div class="empty">Nenhuma sequência ainda. Em uma dica, toque em "+ Próximo passo" para criar o passo seguinte já ligado, ou use "Daqui vai para" ao editar.</div>';
-  const dentro = (d) => (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0)) && (!FD.tec || d.tec.indexOf(FD.tec) >= 0) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : d.k === FD.k));
+  const dentro = (d) => (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0)) && (!FD.tec || d.tec.indexOf(FD.tec) >= 0) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : d.k === FD.k)) && (!FD.obj || (FD.obj === '-' ? !d.tipo.length : d.tipo.indexOf(FD.obj) >= 0)) && passaBuscaDica(d);
   const vistos = new Set();
   function no(d, se, cam) {
     const ciclo = cam.has(d.id); vistos.add(d.id);
@@ -1084,13 +1524,13 @@ function caixaDicasFoco() {
   if (F.pos === 'todas') return '';
   const ds = S.dicas.filter((d) => d.pos.indexOf(F.pos) >= 0);
   if (!ds.length) return '';
-  const st = ds.filter((d) => d.star);
-  return '<div class="dfoco"><div class="label">Dicas-estrela · ' + POSL[F.pos] + '</div>' +
-    (st.length ? '<ul>' + st.map((d) => '<li>' + (d.k !== 'dica' ? '<span class="note">' + KINDL[d.k] + ' · </span>' : '') + (d.sit ? '<span class="note">' + esc(d.sit) + ':</span> ' : '') + '<b>' + esc(d.faca) + '</b></li>').join('') + '</ul>' : '<p class="note">Nenhuma marcada com ★.</p>') +
+  const st = ds.slice().sort((a, b) => (a.criada < b.criada ? 1 : -1)).slice(0, 5); // as 5 mais recentes desta posição
+  return '<div class="dfoco"><div class="label">Dicas · ' + POSL[F.pos] + '</div>' +
+    '<ul>' + st.map((d) => '<li>' + (d.k !== 'dica' ? '<span class="note">' + KINDL[d.k] + ' · </span>' : '') + (d.sit ? '<span class="note">' + esc(d.sit) + ':</span> ' : '') + '<b>' + esc(curto(d)) + '</b></li>').join('') + '</ul>' +
     '<button class="btn quiet" data-dicaspos="' + F.pos + '">Ver as ' + ds.length + (ds.length === 1 ? ' dica' : ' dicas') + ' desta posição</button></div>';
 }
 function irParaDica(id) {
-  Object.assign(FD, { so: 'todas', pos: '', k: '', tec: '', vista: 'lista' }); REV = null;
+  Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '', vista: 'lista' }); REV = null;
   if (location.hash !== '#dicas') location.hash = '#dicas'; else render();
   setTimeout(() => {
     const el = document.getElementById('dica-' + id); if (!el) return;
@@ -1111,7 +1551,7 @@ function abrirDica(id, aulaId, deId, treino) {
       pos: x ? x.pos.filter((p) => p !== 'geral') : de ? de.pos.slice() : (FD.pos && FD.pos !== '-' ? [FD.pos] : []),
       fase: x && x.fs.length === 1 ? x.fs[0] : '', con: x ? x.con.slice() : [], tec: x && x.tec ? x.tec.filter((k) => TECL[k]) : [], tipo: x ? x.tipo.slice() : [],
       orig: treino || (de && de.orig === 'treino') ? 'treino' : '', data: treino ? hoje() : de && de.orig === 'treino' ? de.data : '', prof: de ? de.prof : treino ? ultimoProf() : '', sei: false,
-      star: !drill && !de && !treino, refs: x ? [{ aula: x.id, ts: x.ini != null ? x.ini : null, fim: null }] : [], img: [], yt: [], liga: [], de: de ? de.id : '', deSe: '',
+      star: false, refs: x ? [{ aula: x.id, ts: x.ini != null ? x.ini : null, fim: null }] : [], img: [], yt: [], liga: [], de: de ? de.id : '', deSe: '', tt: '', ttc: [],
     };
   }
   DI.novas = []; DI.remover = []; DI.busca = '';
@@ -1121,7 +1561,7 @@ function abrirDica(id, aulaId, deId, treino) {
 }
 function desenharDica() {
   const chips = (campo, rot, ks) => '<div class="chips">' + (ks || Object.keys(rot)).map((k) => '<button class="chip" data-dk="' + campo + ':' + k + '" aria-pressed="' + (DI[campo].indexOf(k) >= 0) + '">' + esc(rot[k]) + '</button>').join('') + '</div>';
-  const NOVO = { pos: ['Outra posição', 'Ex.: Guarda minhoca'], tec: ['Outra finalização', 'Ex.: Ezequiel'], con: ['Outro conceito', 'Ex.: Pressão no quadril'], tipo: ['Outro tipo', 'Ex.: Pegadas'] };
+  const NOVO = { pos: ['Outra posição', 'Ex.: Guarda minhoca'], tec: ['Outra finalização', 'Ex.: Ezequiel'], con: ['Outro conceito', 'Ex.: Pressão no quadril'], tipo: ['Outro objetivo', 'Ex.: Pegadas'] };
   const meus = (g) => { const ks = Object.keys(S.custom[g]); return ks.length ? chips(g, S.custom[g], ks).replace('class="chips"', 'class="chips meus" aria-label="Digitados por você"') : ''; };
   const novo = (g) => '<div class="novo"><input class="campo" id="nv-' + g + '" maxlength="60" placeholder="' + NOVO[g][1] + '" aria-label="' + NOVO[g][0] + '"><button class="btn" data-novo="' + g + '">+ ' + NOVO[g][0] + '</button></div>';
   const de = DI.de && dicaPorId(DI.de);
@@ -1142,11 +1582,19 @@ function desenharDica() {
     (de ? '<div class="box" style="margin:8px 0"><span class="note">Próximo passo depois de:</span> <b>' + esc(curto(de)) + '</b>' +
       '<div class="label"><label for="ddese">Quando? (gatilho)</label></div><input class="campo" id="ddese" maxlength="200" placeholder="Ex.: ele defende puxando o braço" value="' + esc(DI.deSe) + '"></div>' : '') +
     '<div class="label">O que é</div><div class="chips">' + Object.keys(KINDL).map((k) => '<button class="chip" data-dkind="' + k + '" aria-pressed="' + (DI.k === k) + '">' + KINDL[k] + '</button>').join('') + '</div>' +
-    '<div class="label">Tipo de aula</div>' + chips('tipo', TIPOL) + meus('tipo') + novo('tipo') +
+    '<div class="label">Tipo de objetivo</div>' + chips('tipo', TIPOL) + meus('tipo') + novo('tipo') +
     '<div class="label"><label for="dsit">Situação (quando?)</label></div><input class="campo" id="dsit" maxlength="300" placeholder="Ex.: Dentro da guarda fechada, eu por cima" value="' + esc(DI.sit) + '">' +
-    '<div class="label"><label for="dfaca">' + (DI.k === 'dica' ? 'O que fazer' : ehDrill(DI.k) ? 'Como é o drill' : 'Como é a técnica') + '</label></div><textarea class="campo" id="dfaca" maxlength="500" rows="2" placeholder="Ex.: Cabeça e coluna eretas, quadril para a frente">' + esc(DI.faca) + '</textarea>' +
+    '<div class="label"><label for="dfaca">' + (DI.k === 'dica' ? 'O que fazer' : ehDrill(DI.k) ? 'Como é o drill' : 'Como é a técnica') + '</label></div><textarea class="campo" id="dfaca" maxlength="2000" rows="' + Math.min(14, Math.max(2, String(DI.faca || '').split('\n').length + 1)) + '" placeholder="Ex.: Cabeça e coluna eretas, quadril para a frente">' + esc(DI.faca) + '</textarea>' +
     '<div class="label"><label for="dpq">Por quê (opcional)</label></div><input class="campo" id="dpq" maxlength="300" placeholder="Ex.: Com a postura quebrada ele controla e ataca" value="' + esc(DI.pq) + '">' +
-    '<div class="label">Vídeos: aulas e trechos (minutos:segundos)</div>' +
+    // links do YouTube (pedido do Carlos, 02/12): logo abaixo do texto, em destaque; colar o link já adiciona
+    '<div class="ytbox"><div class="label" style="margin-top:0">▶ Links do YouTube <small>' + (DI.yt.length ? DI.yt.length + ' de ' + YTMAX : 'até ' + YTMAX) + '</small></div>' +
+    (DI.yt.length ? '<ul class="refed yted">' + DI.yt.map((y, i) => '<li><div class="rt ref"><a class="ytmini" href="' + esc(urlYoutube(y)) + '" target="_blank" rel="noopener" title="Abrir no YouTube"><img src="https://i.ytimg.com/vi/' + esc(y.v) + '/mqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span></a>' +
+      '<div><a href="' + esc(urlYoutube(y)) + '" target="_blank" rel="noopener">youtu.be/' + esc(y.v) + '</a>' +
+      '<div class="row" style="gap:8px;margin-top:4px"><label class="opt">a partir de <input class="campo tm" data-ytt="' + i + '" inputmode="numeric" placeholder="1:20" value="' + esc(y.tTxt !== undefined ? y.tTxt : y.t ? tempo(y.t) : '') + '"></label>' +
+      '<button class="btn quiet" data-ytrm="' + i + '">Tirar</button></div></div></div></li>').join('') + '</ul>' : '') +
+    (DI.yt.length < YTMAX ? '<div class="novo"><textarea class="campo" id="ytin" rows="1" inputmode="url" placeholder="Cole aqui o link do YouTube" aria-label="Links do YouTube">' + esc(DI.ytTxt || '') + '</textarea><button class="btn" id="ytadd">+ Adicionar</button></div>' : '<p class="note">Limite de ' + YTMAX + ' links do YouTube. Tire um para pôr outro.</p>') +
+    '<p class="note" id="ytmsg" role="status"></p></div>' +
+    '<div class="label">Aulas do app: trechos (minutos:segundos)</div>' +
     (DI.refs.length ? '<ul class="refed">' + DI.refs.map((r, i) => {
       const v = BYID.get(r.aula), tv = (c, t) => esc(r[t] !== undefined ? r[t] : r[c] != null ? tempo(r[c]) : '');
       const pv = v ? previa(refAtual(r), v, 'ed|' + i) : { botao: '', video: '' };
@@ -1157,13 +1605,10 @@ function desenharDica() {
     }).join('') + '</ul>' : '') +
     '<input type="search" class="campo" id="rq" placeholder="Buscar aula para ligar (título, curso ou professor)" value="' + esc(DI.busca) + '" autocomplete="off" aria-label="Buscar aula para ligar">' +
     '<div id="rres">' + resultadosAula() + '</div>' +
-    '<div class="label">Vídeos no YouTube <small>' + (DI.yt.length ? DI.yt.length + ' de ' + YTMAX : 'até ' + YTMAX) + '</small></div>' +
-    (DI.yt.length ? '<ul class="refed">' + DI.yt.map((y, i) => '<li><div class="rt"><a href="' + esc(urlYoutube(y)) + '" target="_blank" rel="noopener">youtu.be/' + esc(y.v) + '</a></div>' +
-      '<div class="row" style="gap:8px"><label class="opt">a partir de <input class="campo tm" data-ytt="' + i + '" inputmode="numeric" placeholder="1:20" value="' + esc(y.tTxt !== undefined ? y.tTxt : y.t ? tempo(y.t) : '') + '"></label>' +
-      '<button class="btn quiet" data-ytrm="' + i + '">Tirar</button></div></li>').join('') + '</ul>' : '') +
-    (DI.yt.length < YTMAX ? '<div class="novo"><textarea class="campo" id="ytin" rows="2" inputmode="url" placeholder="Cole um ou vários links do YouTube (um por linha)" aria-label="Links do YouTube">' + esc(DI.ytTxt || '') + '</textarea><button class="btn" id="ytadd">+ Ligar</button></div>' : '<p class="note">Limite de ' + YTMAX + ' links do YouTube. Tire um para pôr outro.</p>') +
-    '<label class="opt" style="margin-top:12px"><input type="checkbox" id="dstar"' + (DI.star ? ' checked' : '') + '> ★ Dica-estrela: hábito para decorar e revisar</label>' +
-    '<label class="opt" style="margin-top:6px;display:flex"><input type="checkbox" id="dsei"' + (DI.sei ? ' checked' : '') + '> ✓ Já sei fazer</label>' +
+    '<label class="opt" style="margin-top:12px;display:flex"><input type="checkbox" id="dsei"' + (DI.sei ? ' checked' : '') + '> ✓ Já sei fazer</label>' +
+    '<label class="opt" style="margin-top:6px;display:flex"><input type="checkbox" id="dtt"' + (DI.tt ? ' checked' : '') + '> 🥋 Levar para "Testado no treino"</label>' +
+    (DI.tt ? (S.ttcats.length ? '<div class="chips" aria-label="Categorias do Testado no treino">' + S.ttcats.map((c) => '<button class="chip" data-dttc="' + c.id + '" aria-pressed="' + (DI.ttc.indexOf(c.id) >= 0) + '">' + esc(c.nome) + '</button>').join('') + '</div>'
+      : '<p class="note">Crie suas categorias na área Testado no treino (aba Treinos).</p>') : '') +
     '<div class="label">Imagens</div>' + imgs +
     '<div class="label">Posição (nenhuma = vale em qualquer posição)</div>' + chips('pos', POSL, ordemPos.filter((p) => POSL[p] && p !== 'geral')) + meus('pos') + novo('pos') +
     '<div class="label">Fase</div><div class="seg" role="group" aria-label="Fase">' + [['', 'Qualquer'], ['defesa', 'Defesa'], ['controle', 'Controle'], ['ataque', 'Ataque']].map(([k, t]) => '<button data-dfase="' + k + '" aria-pressed="' + (DI.fase === k) + '">' + t + '</button>').join('') + '</div>' +
@@ -1181,8 +1626,9 @@ function desenharDica() {
 function lerCamposDica() {
   const v = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
   DI.sit = v('dsit').trim(); DI.faca = v('dfaca').trim(); DI.pq = v('dpq').trim();
-  DI.star = document.getElementById('dstar').checked;
+  DI.star = false;
   DI.sei = document.getElementById('dsei').checked;
+  const tt = document.getElementById('dtt'); if (tt) DI.tt = tt.checked ? (DI.tt || hoje()) : '';
   DI.orig = document.getElementById('dtreino').checked ? 'treino' : '';
   if (v('ddata') !== undefined) DI.data = v('ddata'); if (v('dprof') !== undefined) DI.prof = v('dprof').trim();
   if (DI.orig === 'treino' && !DI.data) DI.data = hoje();
@@ -1230,6 +1676,8 @@ function cliqueDica(e) {
   if (b && b.dataset.dk) { lerCamposDica(); const [k, v] = b.dataset.dk.split(':'); const arr = DI[k], i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); return redesenharDica(); }
   const pvb = t.closest('[data-prev]');
   if (pvb) { lerCamposDica(); const k = pvb.dataset.prev; if (PREV.has(k)) PREV.delete(k); else PREV.add(k); return redesenharDica(); }
+  if (t.id === 'dtt') { lerCamposDica(); return redesenharDica(); }
+  if (b && b.dataset.dttc) { lerCamposDica(); const i = DI.ttc.indexOf(b.dataset.dttc); if (i >= 0) DI.ttc.splice(i, 1); else DI.ttc.push(b.dataset.dttc); return redesenharDica(); }
   if (t.id === 'dtreino') { lerCamposDica(); if (DI.orig === 'treino' && !DI.prof) DI.prof = ultimoProf(); return redesenharDica(); }
   if (t.id === 'ytadd') return adicionarYoutube();
   const yr = t.closest('[data-ytrm]');
@@ -1262,7 +1710,9 @@ function cliqueDica(e) {
   }
   if (t.id === 'dsave') {
     lerCamposDica();
-    const msg = document.getElementById('dmsg');
+    const msg0 = document.getElementById('dmsg');
+    // erro ao salvar: aparece em destaque (aviso flutuante + mensagem rolada para a vista), não só em letra pequena
+    const msg = { set textContent(m) { msg0.textContent = m; msg0.classList.add('erro'); toast('Não salvou: ' + m); msg0.scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
     if (!DI.faca) { msg.textContent = 'Escreva ' + (DI.k === 'dica' ? 'o que fazer.' : 'como é.'); return document.getElementById('dfaca').focus(); }
     if ((DI.ytTxt || '').trim()) {
       const { ok, ruins } = lerVariosYoutube(DI.ytTxt);
@@ -1280,7 +1730,7 @@ function cliqueDica(e) {
       if (r.tsTxt === undefined) continue;
       const a = parseTempo(r.tsTxt), z = parseTempo(r.fimTxt);
       const v = BYID.get(r.aula), nome = v ? ' (' + curtoTxt(v.t) + ')' : '';
-      if ((r.tsTxt.trim() && a == null) || (r.fimTxt.trim() && z == null)) { msg.textContent = 'Tempo inválido' + nome + '. Use minutos:segundos, ex.: 3:10.'; return; }
+      if ((r.tsTxt.trim() && a == null) || (String(r.fimTxt || '').trim() && z == null)) { msg.textContent = 'Não entendi o tempo do trecho' + nome + '. Escreva minutos:segundos, ex.: 1:10.'; return; }
       if (z != null && (a == null || z <= a)) { msg.textContent = 'O fim do trecho tem que ser depois do começo' + nome + '.'; return; }
       r.ts = a; r.fim = z;
     }
@@ -1293,7 +1743,9 @@ function cliqueDica(e) {
     const de = DI.de && dicaPorId(DI.de);
     if (de && !de.liga.some((l) => l.id === nova.id)) de.liga.push({ id: nova.id, se: DI.deSe || '' });
     apagarAssets(DI.remover);
-    salvar(); toast(velha ? 'Dica salva' : de ? 'Próximo passo ligado' : 'Dica criada' + (nova.star ? ': entra na revisão de hoje' : ''));
+    // a aba Dicas guarda o filtro (ex.: só ★ Estrela): se a dica nova ficaria escondida por ele, volta para "Todas"
+    if (!velha && !passaFiltroDica(nova)) { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); }
+    salvar(); toast(velha ? 'Dica salva' : de ? 'Próximo passo ligado' : (nova.tt ? 'Salva em Dicas e em Testado no treino' : nova.orig === 'treino' ? 'Salva em Dicas e em Treinos' : 'Salva na aba Dicas') + (nova.refs.some((r) => r.ts != null) ? ' · trecho ' + trechoTxt(nova.refs.find((r) => r.ts != null)) : ''));
     const continuar = DI_PL && PL && !velha; // ao lado do vídeo: já abre outra em branco para seguir anotando
     fecharDica();
     if (continuar) { PL.a = null; PL.z = null; const m = document.getElementById('plmarca'); if (m) m.textContent = marcaTxt(); abrirDicaNoPlayer(); }
@@ -1302,15 +1754,19 @@ function cliqueDica(e) {
 }
 function adicionarYoutube() {
   lerCamposDica();
+  const aviso = (m) => { const el = document.getElementById('ytmsg') || document.getElementById('dmsg'); if (el) el.textContent = m; }; // aviso ao lado do campo, não lá embaixo
   const { ok, ruins } = lerVariosYoutube(DI.ytTxt);
-  if (!ok.length) { document.getElementById('dmsg').textContent = 'Esse link não parece do YouTube. Copie o endereço do vídeo (youtube.com/watch?v=... ou youtu.be/...).'; const el = document.getElementById('ytin'); if (el) el.focus(); return; }
+  if (!ok.length) { aviso('Esse link não parece do YouTube. Copie o endereço do vídeo (youtube.com/watch?v=... ou youtu.be/...).'); const el = document.getElementById('ytin'); if (el) el.focus(); return; }
   const r = juntarYoutube(ok);
   DI.ytTxt = ruins.join('\n');
   redesenharDica();
-  const m = avisoYoutube(r, ruins), el = document.getElementById('dmsg');
-  if (el) el.textContent = m;
-  if (!m && r.add > 1) toast(r.add + ' links do YouTube ligados');
+  const m = avisoYoutube(r, ruins);
+  aviso(m);
+  if (!m) toast(r.add > 1 ? r.add + ' links do YouTube adicionados' : r.add ? 'Link do YouTube adicionado' : 'Esse link já estava na dica');
+  const el = document.getElementById('ytin'); if (el) el.focus();
 }
+// colar um link no campo do YouTube já adiciona (sem precisar apertar o botão)
+document.getElementById('sheet').addEventListener('paste', (e) => { if (DI && e.target.id === 'ytin') setTimeout(adicionarYoutube, 0); });
 function adicionarOpcao(g) {
   const el = document.getElementById('nv-' + g), nome = el ? el.value.trim().replace(/\s+/g, ' ') : '';
   if (!nome) { if (el) el.focus(); return; }
@@ -1342,6 +1798,12 @@ document.getElementById('sheet').addEventListener('keydown', (e) => {
 });
 document.getElementById('sheet').addEventListener('change', (e) => {
   if (DI && e.target.id === 'dimg' && ASSETS && e.target.files.length) enviarImagens(Array.from(e.target.files));
+  // tempo do trecho: ao sair do campo, mostra como o app entendeu (ex.: "1 min e 10" vira 1:10; "1:70" vira 2:10)
+  if (DI && e.target.matches('[data-rts],[data-rfim],[data-ytt]')) {
+    const el = e.target, n = parseTempo(el.value);
+    el.classList.toggle('ruim', !!el.value.trim() && n == null);
+    if (n != null) el.value = tempo(n);
+  }
 });
 
 // ---------------- Currículo da faixa branca ----------------
@@ -1489,8 +1951,22 @@ function desenharContab() {
   a.innerHTML = '<span class="ci" aria-hidden="true">👤</span><span class="ct">' + esc(SESSAO ? nomeConta() : 'Entrar') + '</span>';
   a.classList.toggle('on', !!SESSAO);
   a.setAttribute('aria-label', SESSAO ? 'Minha conta (' + nomeConta() + ')' : 'Entrar na conta');
-  if (tab === 'conta') a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  if (tab === 'conta' || tab === 'dados') a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  const pc = document.getElementById('pmconta'); if (pc) pc.textContent = SESSAO ? 'Minha conta' : 'Entrar';
+  document.querySelectorAll('#pmenu a').forEach((l) => { if (l.dataset.pm === tab) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); });
 }
+// menu do perfil (Minha conta / Dados): abre no botão, fecha ao escolher, ao clicar fora ou com Esc
+function menuPerfil(abrir) {
+  const m = document.getElementById('pmenu'), b = document.getElementById('contab'); if (!m || !b) return;
+  m.hidden = !abrir; b.setAttribute('aria-expanded', abrir);
+  if (abrir) { const l = m.querySelector('a'); if (l) l.focus(); }
+}
+document.addEventListener('click', (e) => {
+  const m = document.getElementById('pmenu'); if (!m) return;
+  if (e.target.closest('#contab')) return menuPerfil(m.hidden);
+  if (!m.hidden && (e.target.closest('#pmenu a') || !e.target.closest('#pmenu'))) menuPerfil(false);
+});
+document.addEventListener('keydown', (e) => { const m = document.getElementById('pmenu'); if (e.key === 'Escape' && m && !m.hidden) { menuPerfil(false); document.getElementById('contab').focus(); } });
 function vConta() {
   const msg = (CONTA.erro ? '<p class="erro" role="alert">' + esc(CONTA.erro) + '</p>' : '') + (CONTA.ok ? '<p class="ok" role="status">' + esc(CONTA.ok) + '</p>' : '');
   let h = '<div class="conta">';
@@ -1581,12 +2057,12 @@ function render() {
   if (!META) return;
   const m = document.getElementById('main'), y = window.scrollY;
   const voltaK = rolagemKanban();
-  m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'busca' ? vBusca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : vDados();
-  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, t: S.t });
+  m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'testado' ? vTestado() : tab === 'busca' ? vBusca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : vDados();
+  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, t: S.t });
   document.getElementById('nq').textContent = S.queue.length ? S.queue.length : '';
   const nv = Object.keys(S.prog).filter((id) => BYID.has(id)).length;
   document.getElementById('nv').textContent = nv ? nv : '';
-  const nd = dicasHoje().length;
+  const nd = 0; // sem revisão de dicas, a aba Dicas não mostra contador
   const semTreino = !S.dicas.some((d) => d.orig === 'treino' && d.data >= segundaDe(hoje()));
   document.getElementById('nt').textContent = semTreino ? '•' : '';
   document.getElementById('nd').textContent = nd ? nd : '';
@@ -1594,17 +2070,41 @@ function render() {
   window.scrollTo(0, y); voltaK();
 }
 // guarda a rolagem lateral do quadro por etapa ao redesenhar
-function rolagemKanban() { const k = document.querySelector('.kanban'); const x = k ? k.scrollLeft : 0; return () => { const k2 = document.querySelector('.kanban'); if (k2) k2.scrollLeft = x; }; }
+function rolagemKanban() { const xs = Array.from(document.querySelectorAll('.kanban')).map((k) => k.scrollLeft); return () => { document.querySelectorAll('.kanban').forEach((k, i) => { if (xs[i]) k.scrollLeft = xs[i]; }); }; }
+// guarda o abrir/fechar já no clique (antes de qualquer redesenho), senão o bloco volta a fechar
+document.getElementById('main').addEventListener('click', (e) => {
+  const sm = e.target.closest('details.pgrupo > summary');
+  if (sm) POS_ABERTA[sm.parentElement.dataset.pgk] = !sm.parentElement.open;
+}, true);
+document.getElementById('main').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pgtodas]'); if (!b) return;
+  const [ctx, v] = b.dataset.pgtodas.split('|');
+  document.querySelectorAll('details.pgrupo').forEach((d) => { if (d.dataset.pgk.startsWith(ctx + '|')) { d.open = v === '1'; POS_ABERTA[d.dataset.pgk] = d.open; } });
+});
+document.getElementById('main').addEventListener('toggle', (e) => { const d = e.target; if (d.classList && d.classList.contains('pgrupo')) POS_ABERTA[d.dataset.pgk] = d.open; }, true);
 function renderRes() { const r = document.getElementById('res'); const volta = rolagemKanban(); if (r) r.innerHTML = resultadoFoco(); volta(); }
 function irPara(t) {
-  tab = ['foco', 'cursos', 'semana', 'vistas', 'curriculo', 'dicas', 'treinos', 'crono', 'busca', 'painel', 'dados', 'conta'].indexOf(t) >= 0 ? t : 'foco';
+  tab = ['foco', 'cursos', 'semana', 'vistas', 'curriculo', 'dicas', 'treinos', 'crono', 'testado', 'busca', 'painel', 'dados', 'conta'].indexOf(t) >= 0 ? t : 'foco';
   if (tab === 'busca') statusBusca();
   if (tab === 'conta') { CONTA.erro = ''; CONTA.ok = ''; CONTA.ultimo = ''; if (SESSAO && CONTA.banco !== 'ok') carregarPerfil(); }
   desenharContab();
-  document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' ? 'treinos' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' || tab === 'testado' ? 'treinos' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   render();
 }
 window.addEventListener('hashchange', () => { irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
+
+// Menu lateral nas telas menores: ☰ abre; fecha ao escolher uma tela, tocar fora ou apertar Esc
+function menuLateral(abrir) {
+  const b = document.getElementById('menubtn'), f = document.getElementById('menufundo'); if (!b) return;
+  document.body.classList.toggle('menu-aberto', abrir);
+  b.setAttribute('aria-expanded', abrir); b.setAttribute('aria-label', abrir ? 'Fechar o menu' : 'Abrir o menu');
+  if (f) f.hidden = !abrir;
+  if (abrir) { const h = document.querySelector('header'); if (h) h.classList.remove('some'); const a = document.querySelector('#tabs a[aria-current="page"]') || document.querySelector('#tabs a'); if (a) a.focus(); }
+}
+document.getElementById('menubtn').addEventListener('click', () => menuLateral(!document.body.classList.contains('menu-aberto')));
+document.getElementById('menufundo').addEventListener('click', () => menuLateral(false));
+document.getElementById('tabs').addEventListener('click', (e) => { if (e.target.closest('a')) menuLateral(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('menu-aberto')) { menuLateral(false); document.getElementById('menubtn').focus(); } });
 
 // Celular: o topo some ao rolar para baixo e volta ao rolar para cima (sobra mais tela para as aulas)
 (function () {
@@ -1650,6 +2150,26 @@ function itensDoCurriculoDaAula(id) {
   }));
   return out;
 }
+// "+ Semana" em qualquer lugar onde a aula aparece com vídeo (pedido do Carlos, 01/12)
+function botaoSemana(id, cls) {
+  const on = S.queue.indexOf(id) >= 0;
+  return '<button type="button" class="' + (cls || 'btn quiet') + ' semb" data-sem="' + esc(id) + '" aria-pressed="' + on + '" title="' + (on ? 'Tirar da semana' : 'Pôr na semana') + '">' + (on ? '✓ Na semana' : '+ Semana') + '</button>';
+}
+// troca na hora, sem redesenhar a tela (não fecha o vídeo nem a prévia que estão tocando)
+function atualizarBotoesSemana(id) {
+  const on = S.queue.indexOf(id) >= 0;
+  document.querySelectorAll('[data-sem]').forEach((b) => { if (b.dataset.sem !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? '✓ Na semana' : '+ Semana'; b.title = on ? 'Tirar da semana' : 'Pôr na semana'; });
+  document.querySelectorAll('.card[data-id] [data-a="q"]').forEach((b) => { if (b.closest('.card').dataset.id !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? 'Na semana' : '+ Semana'; });
+  const nq = document.getElementById('nq'); if (nq) nq.textContent = S.queue.length ? S.queue.length : '';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-sem]'); if (!b) return;
+  e.preventDefault();
+  const id = b.dataset.sem; if (!BYID.has(id)) return;
+  alternarFila(id);
+  toast(S.queue.indexOf(id) >= 0 ? 'Entrou na semana' : 'Saiu da semana');
+  if (tab === 'semana' && document.getElementById('player').hidden) render(); else atualizarBotoesSemana(id);
+});
 function alternarFila(id) { const i = S.queue.indexOf(id); if (i >= 0) S.queue.splice(i, 1); else S.queue.push(id); salvar(); }
 async function copiar(txt, btn) {
   try { await navigator.clipboard.writeText(txt); toast('Copiado'); }
@@ -1680,6 +2200,8 @@ document.getElementById('main').addEventListener('click', (e) => {
     a.itens.forEach((it) => (mapa.get(it.id) || []).forEach((x) => { if (!S.prog[x.id] && S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } }));
     salvar(); render(); return toast(n + ' aulas de ' + a.nome.toLowerCase() + ' entraram na semana');
   }
+  // Testado no treino (categorias e filtros; os botões do cartão da dica seguem abaixo, em Dicas)
+  if (tab === 'testado' && cliqueTestado(t)) return;
   // Dicas
   const da = t.closest('[data-da]');
   if (da) {
@@ -1696,6 +2218,8 @@ document.getElementById('main').addEventListener('click', (e) => {
   if (vai) return irParaDica(vai.dataset.vai);
   const dv = t.closest('[data-dvis]');
   if (dv) { FD.vista = dv.dataset.dvis; return render(); }
+  const dc = t.closest('[data-dcol]');
+  if (dc) { FD.col = dc.dataset.dcol; lsSet('dicasCol', FD.col); return render(); }
   if (t.id === 'dnova') return abrirDica(null, null);
   if (t.id === 'tnovo') return abrirDica(null, null, null, true);
   if (t.id === 'verfav') { F.hide = false; return abrirFoco({ fav: true }); }
@@ -1712,7 +2236,8 @@ document.getElementById('main').addEventListener('click', (e) => {
     return render();
   }
   const dso = t.closest('[data-dso]');
-  if (dso) { FD.so = dso.dataset.dso; lsSet('dicasSo', FD.so); return render(); }
+  if (dso) { FD.so = dso.dataset.dso; return render(); }
+  if (t.id === 'dtodas') { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); return render(); }
   const dp = t.closest('[data-dicaspos]');
   if (dp) { FD.pos = dp.dataset.dicaspos; FD.so = 'todas'; REV = null; location.hash = '#dicas'; return; }
   // Cursos
@@ -1753,17 +2278,23 @@ document.getElementById('main').addEventListener('click', (e) => {
     if (k === 'q') return abrirFoco({ q: v, outras: true, vista: 'lista' });
   }
   if (t.dataset.morev) { limVistas += 100; return render(); }
+  if (t.id === 'limpafiltros') { Object.assign(F, { fase: '', tipos: [], outras: true, hide: false, novas: false, fav: false, q: '', tec: '', con: '', mod: 'todas', lim: 60 }); salvarFiltro(); render(); return toast('Filtros limpos: jogo e posição continuam'); }
   if (t.id === 'buscatudo') { Object.assign(F, { jogo: 'todos', pos: 'todas', fase: '', tipos: [], tec: '', con: '', novas: false, fav: false, hide: false, lim: 60 }); salvarFiltro(); return render(); }
   if (t.dataset.more) { F.lim += 100; return renderRes(); }
-  if (t.dataset.maiset) { const i = +t.dataset.maiset; LIM_ETAPA[i] = (LIM_ETAPA[i] || 12) + 50; return renderRes(); }
+  if (t.dataset.maiset) { const [i, pk] = t.dataset.maiset.split('|'); const k = (pk || '') + i; LIM_ETAPA[k] = (LIM_ETAPA[k] || 12) + 50; return renderRes(); }
+  if (t.dataset.addpos) {
+    const p = t.dataset.addpos; let n = 0;
+    ordenarPorEtapa(filtrar(false).filter((x) => posDe(x).indexOf(p) >= 0)).forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
+    salvar(); render(); return toast(n ? n + ' aulas de ' + (POSL[p] || p).toLowerCase() + ' entraram na semana' : 'Essas aulas já estavam na semana');
+  }
   if (t.dataset.addetapa) {
-    const i = +t.dataset.addetapa; let n = 0;
-    ordenarPorEtapa(filtrar(false)).filter((x) => etapaDe(x) === i).forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
-    salvar(); render(); return toast(n ? n + ' aulas de ' + ETAPAS[i][0].toLowerCase() + ' entraram na semana' : 'Essas aulas já estavam na semana');
+    const [i0, p] = t.dataset.addetapa.split('|'), i = +i0; let n = 0;
+    ordenarPorEtapa(filtrar(false)).filter((x) => etapaDe(x) === i && (!p || posDe(x).indexOf(p) >= 0)).forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
+    salvar(); render(); return toast(n ? n + ' aulas de ' + ETAPAS[i][0].toLowerCase() + (p ? ' (' + (POSL[p] || p).toLowerCase() + ')' : '') + ' entraram na semana' : 'Essas aulas já estavam na semana');
   }
   if (t.id === 'maisat') { F.limAt = 9999; return render(); }
   if (t.id === 'addall') {
-    const a = (F.vista === 'etapas' ? ordenarPorEtapa(filtrar(false)) : ordenar(filtrar(false))).slice(0, LIM_SEMANA); let n = 0;
+    const a = (F.vista === 'etapas' ? ordenarPorEtapa(filtrar(false)) : F.vista === 'posetapa' ? ordenarPorPosEtapa(filtrar(false)) : ordenar(filtrar(false))).slice(0, LIM_SEMANA); let n = 0;
     a.forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
     salvar(); render(); return toast(n ? n + ' aulas entraram na semana' : 'Essas aulas já estavam na semana');
   }
@@ -1816,6 +2347,7 @@ document.getElementById('main').addEventListener('click', (e) => {
 document.getElementById('main').addEventListener('change', (e) => {
   const id = e.target.id;
   if (id === 'dpos') { FD.pos = e.target.value; return render(); }
+  if (id === 'dobj') { FD.obj = e.target.value; return render(); }
   if (id === 'dk') { FD.k = e.target.value; return render(); }
   if (id === 'dtec') { FD.tec = e.target.value; return render(); }
   if (id === 'curfx' && CUR) { S.cf[CUR] = e.target.value; salvar(); rebuild(); render(); return toast('Faixa do curso alterada'); }
@@ -1833,6 +2365,11 @@ document.getElementById('main').addEventListener('input', (e) => {
   if (e.target.id === 'cq') {
     buscaCursos = e.target.value;
     const el = document.getElementById('listacursos'); if (el) el.innerHTML = listaCursos();
+    return;
+  }
+  if (e.target.id === 'dq') { // busca nas dicas: redesenha só os resultados, o cursor fica no campo
+    FD.q = e.target.value;
+    clearTimeout(buscaT); buscaT = setTimeout(() => { const el = document.getElementById('dres'); if (el) el.innerHTML = resultadoDicas(Object.keys(todos('pos')).filter((p) => S.dicas.some((d) => d.pos.indexOf(p) >= 0))); }, 120);
     return;
   }
   if (e.target.id !== 'fq') return;
@@ -1908,14 +2445,83 @@ function abrirPlayer(id, volta, ts) {
   if (!tocaNoNavegador(x)) return chamarLocal('/api/abrir', id, ts); // .ts e .vob: só no VLC
   PL = { id, a: null, z: null, volta };
   const el = document.getElementById('player');
-  el.innerHTML = '<div class="pbox" role="dialog" aria-modal="true" aria-labelledby="pltit"><div class="pmain">' +
+  el.innerHTML = '<div class="pbox comlado" role="dialog" aria-modal="true" aria-labelledby="pltit"><div class="pmain">' +
     '<div class="phead"><div><b id="pltit">' + esc(x.t) + '</b><span class="note">' + esc(x.c) + '</span></div><button class="btn" data-pl="fechar" aria-label="Fechar o vídeo">Fechar ✕</button></div>' +
     '<video id="plv" controls autoplay playsinline src="/video?id=' + encodeURIComponent(id) + '#t=' + (ts != null ? ts : (x.ini || 0)) + '"></video>' +
     '<div class="row pacts"><button class="btn" data-pl="ini">Marcar início</button><button class="btn" data-pl="fim">Marcar fim</button><span class="note" id="plmarca">Marque o trecho para salvar como dica.</span></div>' +
-    '<div class="row pacts"><button class="btn" data-pl="fav" aria-pressed="' + !!S.fav[id] + '">' + (S.fav[id] ? '★ Favorita' : '☆ Favoritar') + '</button><button class="btn primary" data-pl="dica">+ Dica ao lado</button><button class="btn" data-pl="vlc">Continuar no VLC</button></div>' +
-    '</div><div class="pside" id="plside"></div></div>';
+    '<div class="row pacts">' + botaoSemana(id, 'btn') + '<button class="btn" data-pl="fav" aria-pressed="' + !!S.fav[id] + '">' + (S.fav[id] ? '★ Favorita' : '☆ Favoritar') + '</button><button class="btn primary" data-pl="dica">+ Dica ao lado</button><button class="btn" data-pl="vlc">Continuar no VLC</button></div>' +
+    (x.desc ? '<details class="desc pdesc" open><summary>Descrição</summary><p>' + esc(x.desc) + '</p></details>' : '') +
+    '</div>' + ladoDoPlayer(x) +
+    '<div class="pside" id="plside"></div></div>';
   el.hidden = false; document.body.classList.add('travado');
   el.querySelector('[data-pl="fechar"]').focus();
+  carregarTranscricao(id);
+}
+// ---- coluna ao lado do vídeo: Transcrição (do que o professor fala) e Descrição (dados/descricoes.json) ----
+function ladoDoPlayer(x) {
+  return '<aside class="plado" aria-label="Transcrição e descrição da aula"><div class="ptabs" role="tablist">' +
+    '<button role="tab" data-plt="tr" aria-selected="true">Transcrição</button>' +
+    (x.desc ? '<button role="tab" data-plt="desc" aria-selected="false">Descrição</button>' : '') + '</div>' +
+    '<div class="ptab" id="pltr" role="tabpanel"><p class="note">Carregando a transcrição...</p></div>' +
+    (x.desc ? '<div class="ptab" id="pldesc" role="tabpanel" hidden><p class="pdtx">' + esc(x.desc) + '</p></div>' : '') + '</aside>';
+}
+function abaDoLado(k) {
+  document.querySelectorAll('#player [data-plt]').forEach((b) => b.setAttribute('aria-selected', b.dataset.plt === k));
+  const tr = document.getElementById('pltr'), ds = document.getElementById('pldesc');
+  if (tr) tr.hidden = k !== 'tr'; if (ds) ds.hidden = k !== 'desc';
+}
+// junta os trechos do Whisper (10–20 s cada) em parágrafos: quebra numa pausa ou depois de umas 3–4 frases
+function paragrafos(seg) {
+  const ps = []; let cur = null;
+  seg.forEach((s) => {
+    const txt = String(s[2] || '').trim(); if (!txt) return;
+    const fimFrase = cur && /[.!?…]["”']?$/.test(cur.txt);
+    if (!cur || s[0] - cur.fim > 2.5 || (cur.txt.length > 300 && fimFrase) || cur.txt.length > 600) { cur = { ini: s[0], fim: s[1], txt: txt }; ps.push(cur); }
+    else { cur.txt += ' ' + txt; cur.fim = s[1]; }
+  });
+  return ps;
+}
+const IDIOMAS = { pt: 'português', en: 'inglês', es: 'espanhol' };
+async function carregarTranscricao(id) {
+  let r;
+  try { r = await (await fetch('/api/transcricao?id=' + encodeURIComponent(id))).json(); } catch (e) { r = { ok: false, erro: 'O servidor local não respondeu.' }; }
+  if (!PL || PL.id !== id) return; // o player já foi fechado ou trocou de aula
+  const box = document.getElementById('pltr'); if (!box) return;
+  const x = BYID.get(id);
+  if (!r.ok || !r.tem) {
+    box.innerHTML = '<p class="note">' + (r.ok ? 'Esta aula ainda não foi transcrita. Para transcrever, use <b>Transcrever curso.bat</b>.' : esc(r.erro || 'Não consegui carregar a transcrição.') +
+      (r.erro && /Aula não encontrada/.test(r.erro) ? '' : ' Se acabou de atualizar o app, feche e abra de novo o <b>Abrir Tatame.bat</b>.')) + '</p>';
+    if (x && x.desc) abaDoLado('desc');
+    return;
+  }
+  const ps = paragrafos(r.seg);
+  PL.ps = ps;
+  box.innerHTML = '<div class="ptopo"><span class="note">' + ps.length + (ps.length === 1 ? ' parágrafo' : ' parágrafos') + (r.idioma && r.idioma !== 'pt' ? ' · em ' + (IDIOMAS[r.idioma] || r.idioma) : '') + '</span>' +
+    '<label class="opt"><input type="checkbox" id="plsegue" checked> Acompanhar o vídeo</label></div>' +
+    '<p class="note" style="margin:0 0 6px">Para catalogar: selecione uma parte do texto (ou nada, para o parágrafo inteiro) e toque em <b>→ Dica</b>. Vai para o campo da dica em que você estava escrevendo.</p>' +
+    '<div class="tlista" id="pltl">' + ps.map((p, i) => '<div class="tpar" data-t0="' + p.ini + '" data-t1="' + p.fim + '">' +
+      '<button class="tts" data-pl="pular" data-t="' + Math.floor(p.ini) + '" title="Ir para este ponto do vídeo">' + tempo(p.ini) + '</button>' +
+      '<p>' + esc(p.txt) + '</p>' +
+      '<div class="tacts"><button class="lk tmark" data-pl="usar" data-i="' + i + '" title="Copia o texto selecionado (ou o parágrafo) para a dica">→ Dica</button>' +
+      '<button class="lk tmark" data-pl="trecho" data-t="' + Math.floor(p.ini) + '" data-f="' + Math.ceil(p.fim) + '">Marcar este trecho</button></div></div>').join('') + '</div>';
+  const v = document.getElementById('plv');
+  if (v) v.addEventListener('timeupdate', () => seguirTranscricao(v.currentTime));
+}
+// destaca o parágrafo que está passando e, se "Acompanhar" estiver ligado, rola a coluna até ele
+function seguirTranscricao(t) {
+  const lista = document.getElementById('pltl'); if (!lista) return;
+  let atual = null;
+  lista.querySelectorAll('.tpar').forEach((p) => { if (+p.dataset.t0 <= t + 0.3) atual = p; });
+  const antes = lista.querySelector('.tpar.agora');
+  if (atual === antes) return;
+  if (antes) antes.classList.remove('agora');
+  if (!atual) return;
+  atual.classList.add('agora');
+  const segue = document.getElementById('plsegue'), tab = document.getElementById('pltr');
+  if (segue && segue.checked && tab && !tab.hidden) {
+    const caixa = tab.closest('.plado');
+    if (caixa) caixa.scrollTop += atual.getBoundingClientRect().top - caixa.getBoundingClientRect().top - 70;
+  }
 }
 // ---- dica ao lado do vídeo: o mesmo editor da janela de dica, movido para a lateral do player ----
 let DI_PL = false; // o editor da dica está ao lado do vídeo
@@ -1923,8 +2529,9 @@ function abrirDicaNoPlayer() {
   if (!PL) return;
   const v = document.getElementById('plv'), agora = v ? Math.floor(v.currentTime) : null;
   const ts = PL.a != null ? PL.a : agora, fim = PL.z != null && PL.z > ts ? PL.z : null;
-  if (!DI) { abrirDica(null, PL.id); DI.refs = [{ aula: PL.id, ts, fim }]; }
+  if (!DI) { abrirDica(null, PL.id); DI.refs = [{ aula: PL.id, ts, fim }]; DI.tt = hoje(); } // catalogada assistindo à aula: vai para "Testado no treino"
   else { lerCamposDica(); if (!DI.refs.some((r) => r.aula === PL.id)) DI.refs.push({ aula: PL.id, ts, fim }); } // já tinha uma dica aberta: continua nela
+  if (!DI_PL) CAMPO_DICA = 'dfaca';
   document.getElementById('modal').hidden = true;
   document.getElementById('plside').appendChild(document.getElementById('sheet'));
   document.querySelector('#player .pbox').classList.add('comdica');
@@ -1936,6 +2543,31 @@ function devolverEditor() {
   document.getElementById('modal').appendChild(document.getElementById('sheet'));
   const pb = document.querySelector('#player .pbox'); if (pb) pb.classList.remove('comdica');
   DI_PL = false;
+}
+// ---- transcrição → dica: copia o texto selecionado (ou o parágrafo inteiro) para o campo da dica em uso ----
+let CAMPO_DICA = 'dfaca'; // último campo de texto da dica em que ele escreveu (Situação, O que fazer, Por quê)
+document.getElementById('sheet').addEventListener('focusin', (e) => { if (/^(dsit|dfaca|dpq)$/.test(e.target.id)) CAMPO_DICA = e.target.id; });
+// segura a seleção do texto quando ele aperta "→ Dica" (senão o clique no botão apaga a seleção)
+document.getElementById('player').addEventListener('mousedown', (e) => { if (e.target.closest('[data-pl="usar"]')) e.preventDefault(); });
+function transcricaoNaDica(i) {
+  const p = PL && PL.ps && PL.ps[i]; if (!p) return;
+  const sel = window.getSelection(), lista = document.getElementById('pltl');
+  let txt = sel && !sel.isCollapsed && lista && lista.contains(sel.anchorNode) && lista.contains(sel.focusNode) ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+  if (!txt) txt = p.txt;
+  if (!DI_PL) { // a dica ainda não está aberta: abre já com o trecho deste parágrafo (se ele não marcou outro)
+    if (PL.a == null) { PL.a = Math.floor(p.ini); PL.z = Math.ceil(p.fim) > PL.a ? Math.ceil(p.fim) : null; document.getElementById('plmarca').textContent = marcaTxt(); }
+    abrirDicaNoPlayer();
+  }
+  const campo = document.getElementById(CAMPO_DICA) || document.getElementById('dfaca'); if (!campo) return;
+  const antes = campo.value.replace(/\s+$/, ''), area = campo.tagName === 'TEXTAREA';
+  let novo = antes ? antes + (area ? '\n' : ' ') + txt : txt;
+  const max = campo.maxLength > 0 ? campo.maxLength : 2000;
+  if (novo.length > max) { novo = novo.slice(0, max); toast('O campo tem limite de ' + max + ' letras; o resto ficou de fora.'); }
+  else toast('Copiado para "' + (CAMPO_DICA === 'dsit' ? 'Situação' : CAMPO_DICA === 'dpq' ? 'Por quê' : 'O que fazer') + '". Edite à vontade.');
+  campo.value = novo;
+  if (area) campo.rows = Math.min(14, Math.max(2, novo.split('\n').length + Math.floor(novo.length / 70) + 1));
+  if (sel) sel.removeAllRanges();
+  campo.focus(); campo.setSelectionRange(novo.length, novo.length); campo.scrollTop = campo.scrollHeight;
 }
 // "Marcar início/fim" no player com a dica aberta: muda o trecho desta aula na dica
 function marcaNaDica() {
@@ -1965,6 +2597,7 @@ function fecharPlayer() {
 function marcaTxt() { return PL.a == null && PL.z == null ? 'Marque o trecho para salvar como dica.' : 'Trecho: ' + (PL.a != null ? tempo(PL.a) : '?') + ' até ' + (PL.z != null ? tempo(PL.z) : '?'); }
 document.getElementById('player').addEventListener('click', (e) => {
   if (e.target.id === 'player') return fecharPlayer();
+  const tb = e.target.closest('[data-plt]'); if (tb) return abaDoLado(tb.dataset.plt);
   const b = e.target.closest('[data-pl]'); if (!b || !PL) return;
   const v = document.getElementById('plv'), agora = v ? Math.floor(v.currentTime) : 0, k = b.dataset.pl;
   if (k === 'fechar') return fecharPlayer();
@@ -1973,6 +2606,9 @@ document.getElementById('player').addEventListener('click', (e) => {
   if (k === 'fim') { if (PL.a != null && agora <= PL.a) { document.getElementById('plmarca').textContent = 'O fim tem que ser depois do início (' + tempo(PL.a) + ').'; return; } PL.z = agora; document.getElementById('plmarca').textContent = marcaTxt(); return marcaNaDica(); }
   if (k === 'vlc') { const id = PL.id; fecharPlayer(); return chamarLocal('/api/abrir', id, agora); }
   if (k === 'dica') return abrirDicaNoPlayer();
+  if (k === 'usar') return transcricaoNaDica(+b.dataset.i);
+  if (k === 'pular') { if (v) { v.currentTime = +b.dataset.t; v.play().catch(() => {}); } return; }
+  if (k === 'trecho') { PL.a = +b.dataset.t; PL.z = +b.dataset.f > PL.a ? +b.dataset.f : null; document.getElementById('plmarca').textContent = marcaTxt(); toast('Trecho marcado: ' + tempo(PL.a) + (PL.z != null ? ' até ' + tempo(PL.z) : '') + '. Toque em "+ Dica ao lado" para salvar.'); return marcaNaDica(); }
 });
 
 // ---------------- Cronômetro de drill solo ----------------
@@ -2031,8 +2667,8 @@ function cronThumb(x) {
 }
 function linkVideo(x) {
   if (!x) return '';
-  return LOCAL ? '<button class="btn quiet" data-cr="ver" data-id="' + esc(x.id) + '">Ver vídeo</button>'
-    : PC ? '<a class="btn quiet" href="' + urlNoPC(x.id) + '" target="_blank" rel="noopener">Abrir no PC</a>' : '';
+  return (LOCAL ? '<button class="btn quiet" data-cr="ver" data-id="' + esc(x.id) + '">Ver vídeo</button>'
+    : PC ? '<a class="btn quiet" href="' + urlNoPC(x.id) + '" target="_blank" rel="noopener">Abrir no PC</a>' : '') + botaoSemana(x.id);
 }
 function fmtSeg(s) { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? (r ? m + ' min ' + r + 's' : m + ' min') : r + 's'; }
 // o drill tem aula para ver antes (só no PC com o servidor local, que toca o vídeo)
@@ -2091,6 +2727,77 @@ function vCrono() {
     h += '<div class="log">' + hist.slice(-10).reverse().map((x) => '<div class="li"><div class="lh"><span>' + dataBR(x.data) + '</span><span class="lv">' + fmtSeg(x.seg) + '</span></div><span class="note">' + x.n + (x.n === 1 ? ' drill' : ' drills') + (x.ok ? '' : ' · parado antes do fim') + '</span></div>').join('') + '</div>';
   }
   return h;
+}
+// ---------------- Testado no treino ----------------
+// Área própria (aberta pela aba Treinos): o que ele catalogou assistindo às aulas, para levar ao treino e organizar
+// em categorias que ele mesmo cria. Cada dica tem tt (dia em que entrou) e ttc (ids das categorias, de S.ttcats).
+const TT = { cat: '' }; // filtro: '' todas, '-' sem categoria, ou o id de uma categoria
+let confirmaCat = { id: '', t: 0 };
+function cartaoTestado() {
+  const n = S.dicas.filter((d) => d.tt).length;
+  return '<div class="decorar"><div><b>🥋 Testado no treino</b><p class="note">' +
+    (n ? n + (n > 1 ? ' técnicas e dicas' : ' técnica ou dica') + ' tiradas das aulas, organizadas nas suas categorias.' : 'O que você cataloga assistindo às aulas (com "+ Dica ao lado") vem para cá, para levar ao treino e organizar do seu jeito.') +
+    '</p></div><a class="btn primary" href="#testado">Abrir</a></div>';
+}
+function vTestado() {
+  const todas = S.dicas.filter((d) => d.tt), cats = S.ttcats, ids = new Set(cats.map((c) => c.id));
+  const catsDe = (d) => d.ttc.filter((k) => ids.has(k));
+  if (TT.cat && TT.cat !== '-' && !ids.has(TT.cat)) TT.cat = '';
+  const lista = todas.filter((d) => !TT.cat || (TT.cat === '-' ? !catsDe(d).length : d.ttc.indexOf(TT.cat) >= 0))
+    .sort((a, b) => (a.tt < b.tt ? 1 : a.tt > b.tt ? -1 : a.criada < b.criada ? 1 : -1));
+  const chip = (k, nome, n) => '<button class="chip" data-ttf="' + k + '" aria-pressed="' + (TT.cat === k) + '">' + esc(nome) + ' <small>' + n + '</small></button>';
+  let h = '<div class="sum"><div><b>🥋 Testado no treino</b> <span class="note">' + todas.length + '</span></div><a class="btn quiet" href="#treinos">← Treinos</a></div>';
+  h += '<p class="note">O que você catalogou assistindo às aulas vem para cá. Leve para o treino e organize nas categorias que quiser. Para trazer outra dica, abra ela em "Editar" e marque "Levar para Testado no treino".</p>';
+  h += '<div class="box"><div class="label" style="margin-top:2px">Suas categorias</div>' +
+    '<div class="chips ttfil">' + chip('', 'Todas', todas.length) + chip('-', 'Sem categoria', todas.filter((d) => !catsDe(d).length).length) +
+    cats.map((c) => chip(c.id, c.nome, todas.filter((d) => d.ttc.indexOf(c.id) >= 0).length)).join('') + '</div>' +
+    '<div class="novo"><input class="campo" id="ttnova" maxlength="40" placeholder="Ex.: Funcionou no rola, Preciso repetir, Para mostrar ao professor" aria-label="Nova categoria"><button class="btn" id="ttadd">+ Categoria</button></div>' +
+    (TT.cat && TT.cat !== '-' ? '<div class="row" style="gap:8px;margin-top:8px"><button class="btn quiet" data-ttren="' + TT.cat + '">Renomear esta categoria</button><button class="btn quiet danger" data-ttdel="' + TT.cat + '">Apagar esta categoria</button></div>' : '') +
+    '</div>';
+  if (!todas.length) return h + '<div class="empty">Nada aqui ainda. Abra uma aula no PC, toque em "+ Dica ao lado" e salve: a dica vem para cá.</div>';
+  if (!lista.length) return h + '<div class="empty">Nenhuma dica nesta categoria.</div>';
+  return h + lista.map((d) => '<div class="ttitem">' + itemDica(d) +
+    '<div class="ttcats" data-ttd="' + esc(d.id) + '"><span class="note">Entrou em ' + dataBR(d.tt).slice(0, 5) + ' · categorias:</span>' +
+    (cats.length ? cats.map((c) => '<button class="chip" data-ttset="' + c.id + '" aria-pressed="' + (d.ttc.indexOf(c.id) >= 0) + '">' + esc(c.nome) + '</button>').join('') : '<span class="note">crie uma acima</span>') +
+    '<button class="lk" data-ttrm="1">Tirar daqui</button></div></div>').join('');
+}
+function novaCategoria() {
+  const el = document.getElementById('ttnova'), nome = el ? el.value.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+  if (!nome) { if (el) el.focus(); return; }
+  const igual = S.ttcats.find((c) => semAcento(c.nome) === semAcento(nome));
+  if (igual) { TT.cat = igual.id; render(); return toast('Essa categoria já existe'); }
+  let id = 'c-' + (semAcento(nome).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'cat');
+  while (S.ttcats.some((c) => c.id === id)) id += '-2';
+  S.ttcats.push({ id, nome }); salvar(); render();
+  const n = document.getElementById('ttnova'); if (n) n.focus();
+}
+function cliqueTestado(t) {
+  const f = t.closest('[data-ttf]'); if (f) { TT.cat = f.dataset.ttf; return render(), true; }
+  if (t.id === 'ttadd') return novaCategoria(), true;
+  const set = t.closest('[data-ttset]');
+  if (set) {
+    const d = dicaPorId(set.closest('[data-ttd]').dataset.ttd); if (!d) return true;
+    const i = d.ttc.indexOf(set.dataset.ttset); if (i >= 0) d.ttc.splice(i, 1); else d.ttc.push(set.dataset.ttset);
+    salvar(); return render(), true;
+  }
+  const rm = t.closest('[data-ttrm]');
+  if (rm) { const d = dicaPorId(rm.closest('[data-ttd]').dataset.ttd); if (d) { d.tt = ''; salvar(); render(); toast('Saiu do Testado no treino (continua em Dicas)'); } return true; }
+  const ren = t.closest('[data-ttren]');
+  if (ren) {
+    const c = S.ttcats.find((x) => x.id === ren.dataset.ttren); if (!c) return true;
+    const nome = (window.prompt('Novo nome da categoria:', c.nome) || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (nome && nome !== c.nome) { c.nome = nome; salvar(); render(); }
+    return true;
+  }
+  const del = t.closest('[data-ttdel]');
+  if (del) {
+    const id = del.dataset.ttdel, c = S.ttcats.find((x) => x.id === id); if (!c) return true;
+    if (confirmaCat.id !== id || Date.now() - confirmaCat.t > 4000) { confirmaCat = { id, t: Date.now() }; del.textContent = 'Toque de novo para apagar "' + c.nome + '"'; return true; }
+    S.ttcats = S.ttcats.filter((x) => x.id !== id); S.dicas.forEach((d) => { d.ttc = d.ttc.filter((k) => k !== id); });
+    TT.cat = ''; confirmaCat = { id: '', t: 0 }; salvar(); render(); toast('Categoria apagada (as dicas continuam aqui)');
+    return true;
+  }
+  return false;
 }
 function cartaoCrono() {
   const sem = S.cron.hist.filter((x) => x.data >= segundaDe(hoje()));
@@ -2209,6 +2916,7 @@ function desenharCrono() {
       '<div class="cnome"><small>' + (z.i ? 'Próximo' : 'Primeiro') + ':</small> ' + esc(it.nome) + '</div>' +
       '<div class="cinfo">Drill ' + (z.i + 1) + ' de ' + TM.itens.length + ' · ' + esc(it.x.c) + '</div>' +
       '<video id="crv" class="cvid" controls autoplay playsinline src="/video?id=' + encodeURIComponent(it.x.id) + '#t=' + ini + '"></video>' +
+      '<div class="csem">' + botaoSemana(it.x.id) + '</div>' +
       '<div class="cbarra"><i id="crbar"></i></div>' +
       '<div class="cacts"><button data-crx="pronto" class="cgo">▶ Começar o drill</button>' +
       '<button data-crx="parar">' + (Date.now() - TM.parar < 4000 ? 'Toque de novo' : '■ Parar') + '</button></div>' +
@@ -2346,6 +3054,7 @@ document.getElementById('main').addEventListener('change', (e) => {
   if (t.id === 'crsn') CR_SORT = +t.value;
 });
 document.getElementById('main').addEventListener('keydown', (e) => {
+  if (tab === 'testado' && e.key === 'Enter' && e.target.id === 'ttnova') { e.preventDefault(); return novaCategoria(); }
   if (tab !== 'crono' || e.key !== 'Enter') return;
   if (e.target.id === 'crnovo') { e.preventDefault(); document.querySelector('[data-cr="escrever"]').click(); }
   else if (e.target.dataset && e.target.dataset.crn !== undefined) { e.preventDefault(); e.target.blur(); }
@@ -2353,6 +3062,7 @@ document.getElementById('main').addEventListener('keydown', (e) => {
 
 // ---------------- Busca nos vídeos (só no PC: o servidor local procura nas transcrições) ----------------
 let BQ = { q: '', r: null, carregando: false, erro: '', status: null };
+let buscaOrdem = lsGet('buscaOrdem', 'rel');
 function semAcento(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
 function destacar(txt, marcas) {
   const m = new Set((marcas || []).map(semAcento));
@@ -2380,19 +3090,34 @@ function vBusca() {
   const ign = (r.ignorados || []).length ? ' Não achei nas aulas: ' + esc(r.ignorados.join(', ')) + '.' : '';
   if (!r.aulas.length) return h + '<div class="empty">Nada encontrado para: <b>' + esc(r.termos.join(', ')) + '</b>.' + corr + ign + ' Tente menos palavras, ou transcreva mais cursos.</div>';
   h += '<p class="note">Procurei: <b>' + esc(r.termos.join(' · ')) + '</b> (com sinônimos).' + corr + ign + ' ' + r.achados + (r.achados === 1 ? ' trecho' : ' trechos') + ' em ' + r.aulas.length + (r.aulas.length === 1 ? ' aula' : ' aulas') + ', os mais certos primeiro.</p>';
-  h += '<div class="blist">' + r.aulas.map((a) => {
+  h += '<div class="row" style="margin:4px 0 6px"><div class="seg" role="group" aria-label="Organizar resultados">' +
+    [['rel', 'Mais certos primeiro'], ['posetapa', 'Por posição e etapa']].map(([k, t]) => '<button data-bord="' + k + '" aria-pressed="' + (buscaOrdem === k) + '">' + t + '</button>').join('') + '</div></div>';
+  const cartao = (a) => {
     const x = BYID.get(a.id); if (!x) return '';
     const visto = S.prog[x.id];
     return '<article class="card bres' + (visto ? ' done' : '') + '" data-id="' + esc(x.id) + '">' + miniatura(x, visto) +
       '<div class="body"><h3>' + esc(x.t) + '</h3><p class="src"><a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.c) + '</a>' + (x.m ? ' · ' + esc(x.m) : '') + '</p>' +
-      '<div class="tags">' + botaoFav(x.id) + belt(x.f) + (visto ? '<span class="tag vis">vista em ' + dataBR(visto) + '</span>' : '') + '</div></div>' +
+      '<div class="tags">' + botaoFav(x.id) + botaoSemana(x.id, 'favb') + belt(x.f) + (visto ? '<span class="tag vis">vista em ' + dataBR(visto) + '</span>' : '') + '</div></div>' +
       '<div class="bhits">' + a.hits.map((t) => '<div class="bhit">' +
         '<button class="btn primary bplay" data-bv="' + esc(x.id) + '|' + Math.floor(t.ts) + '" title="Ver a partir daqui">▶ ' + tempo(t.ts) + '</button>' +
         '<p>' + destacar(t.txt, t.marcas) + '</p>' +
         '<div class="row bacts"><button class="btn quiet" data-bvlc="' + esc(x.id) + '|' + Math.floor(t.ts) + '">Abrir no VLC</button>' +
         '<button class="btn quiet" data-bdica="' + esc(x.id) + '|' + Math.floor(t.ts) + '|' + Math.ceil(t.fim) + '">+ Dica com este trecho</button></div></div>').join('') + '</div></article>';
-  }).join('') + '</div>';
-  return h;
+  };
+  if (buscaOrdem !== 'posetapa') return h + '<div class="blist">' + r.aulas.map(cartao).join('') + '</div>';
+  // por posição e, dentro dela, por etapa; em cada etapa continua a ordem dos mais certos
+  const porId = new Map(r.aulas.map((a) => [a.id, a]));
+  const xs = r.aulas.map((a) => BYID.get(a.id)).filter(Boolean);
+  h += '<p class="note">Aula de mais de uma posição aparece em cada uma.</p>';
+  const gs = gruposPosicao(xs);
+  return h + barraAbrir('busca', gs.length) + gs.map(([p, ys]) => {
+    const et = ETAPAS.map(() => []);
+    ys.forEach((y) => et[etapaDe(y)].push(y));
+    const k = 'busca|' + p;
+    return '<details class="pgrupo bpos" data-pgk="' + esc(k) + '"' + (POS_ABERTA[k] ? ' open' : '') + '><summary><h3>' + esc(POSL[p] || p) + '</h3>' +
+      '<span class="kmeta">' + ys.length + (ys.length === 1 ? ' aula' : ' aulas') + '</span>' + resumoEtapas(ys) + '</summary>' +
+      et.map((zs, i) => (zs.length ? '<h3 class="betapa">' + ETAPAS[i][0] + ' <span class="note">(' + zs.length + ')</span></h3><div class="blist">' + zs.map((z) => cartao(porId.get(z.id))).join('') + '</div>' : '')).join('') + '</details>';
+  }).join('');
 }
 async function fazerBusca(q) {
   BQ.q = q; BQ.carregando = true; BQ.erro = ''; render();
@@ -2419,6 +3144,8 @@ document.getElementById('main').addEventListener('click', (e) => {
   const t = e.target;
   const ex = t.closest('[data-bex]');
   if (ex) return fazerBusca(ex.dataset.bex);
+  const bo = t.closest('[data-bord]');
+  if (bo) { buscaOrdem = bo.dataset.bord; lsSet('buscaOrdem', buscaOrdem); return render(); }
   const v = t.closest('[data-bv]');
   if (v) { const [id, ts] = v.dataset.bv.split('|'); return abrirPlayer(id, v, Math.max(0, +ts - 2)); }
   const vl = t.closest('[data-bvlc]');
@@ -2507,6 +3234,7 @@ function carregar() {
   return fetch('lessons.json', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((j) => {
     META = j; RAW = j.aulas; rebuild(); eqCache.clear(); CUR_AULAS = null; CUR_OUTRAS = null;
     semearDicas();
+    aplicarPacotes();
     S.queue = S.queue.filter((id) => BYID.has(id));
     myf.value = S.myf;
     irPara(location.hash.slice(1) || 'foco');
