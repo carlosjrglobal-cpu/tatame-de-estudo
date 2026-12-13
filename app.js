@@ -1778,6 +1778,7 @@ function abrirDica(id, aulaId, deId, treino) {
     };
   }
   DI.novas = []; DI.remover = []; DI.busca = ''; DI.colet = DI.id ? emColetaneas(DI.id).map((c) => c.id) : [];
+  DI.mapas = DI.id ? mapasDaDica(DI.id) : [];
   desenharDica();
   document.getElementById('modal').hidden = false;
   document.getElementById('dfaca').focus();
@@ -1836,6 +1837,8 @@ function desenharDica() {
       : '<p class="note">Crie suas categorias na área Testado no treino (aba Treinos).</p>') : '') +
     '<div class="label">📚 Salvar nas coletâneas</div><div class="chips" aria-label="Coletâneas">' + S.colet.map((c) => '<button type="button" class="chip" data-dcol="' + c.id + '" aria-pressed="' + (DI.colet.indexOf(c.id) >= 0) + '">' + esc(c.nome) + '</button>').join('') +
     '<button type="button" class="chip" data-dcolnova="1">+ Nova coletânea</button></div>' +
+    '<div class="label">🗺 Pôr no mapa de conexões</div><div class="chips" aria-label="Mapas">' + [{ id: 'geral', nome: '🌐 Mapa geral' }].concat(S.mapas).map((m) => '<button type="button" class="chip" data-dmapa="' + esc(m.id) + '" aria-pressed="' + ((DI.mapas || []).indexOf(m.id) >= 0) + '">' + esc(m.nome) + '</button>').join('') +
+    '<button type="button" class="chip" data-dmapanovo="1">+ Novo mapa</button></div><p class="note" style="margin:4px 0 0">Ao salvar, cada trecho (com de e até) vira uma bolinha com o nome do trecho, presa à aula dela. Aula sem trecho entra como aula.</p>' +
     '<div class="label">Imagens</div>' + imgs +
     '<div class="label">Posição (nenhuma = vale em qualquer posição)</div>' + chips('pos', POSL, ordemPos.filter((p) => POSL[p] && p !== 'geral')) + meus('pos') + novo('pos') +
     '<div class="label">Fase</div><div class="seg" role="group" aria-label="Fase">' + [['', 'Qualquer'], ['defesa', 'Defesa'], ['controle', 'Controle'], ['ataque', 'Ataque']].map(([k, t]) => '<button data-dfase="' + k + '" aria-pressed="' + (DI.fase === k) + '">' + t + '</button>').join('') + '</div>' +
@@ -1907,6 +1910,8 @@ function cliqueDica(e) {
   if (pvb) { lerCamposDica(); const k = pvb.dataset.prev; if (PREV.has(k)) PREV.delete(k); else PREV.add(k); return redesenharDica(); }
   if (t.id === 'dtt') { lerCamposDica(); return redesenharDica(); }
   if (b && b.dataset.dcol) { lerCamposDica(); const i = DI.colet.indexOf(b.dataset.dcol); if (i >= 0) DI.colet.splice(i, 1); else DI.colet.push(b.dataset.dcol); return redesenharDica(); }
+  if (b && b.dataset.dmapa) { lerCamposDica(); DI.mapas = DI.mapas || []; const i = DI.mapas.indexOf(b.dataset.dmapa); if (i >= 0) DI.mapas.splice(i, 1); else DI.mapas.push(b.dataset.dmapa); return redesenharDica(); }
+  if (b && b.dataset.dmapanovo) { lerCamposDica(); const nome = (prompt('Nome do novo mapa (ex.: Meu jogo de meia guarda):') || '').trim().slice(0, 60); if (!nome) return; if (S.mapas.some((m) => m.nome.toLowerCase() === nome.toLowerCase())) { toast('Já existe um mapa com esse nome.'); return; } const m = mapaCriar(nome); DI.mapas = (DI.mapas || []).concat(m.id); toast('Mapa "' + nome + '" criado'); return redesenharDica(); }
   if (b && b.dataset.dcolnova) { lerCamposDica(); const nome = (prompt('Nome da nova coletânea (ex.: Drills solo de quadril):') || '').trim(); if (!nome) return; const c = { id: novoIdC('colet'), nome: nome.slice(0, 60), itens: [], cat: catVazia(), criado: hoje(), mt: Date.now() }; S.colet.push(c); DI.colet.push(c.id); salvar(); toast('Coletânea "' + c.nome + '" criada'); return redesenharDica(); }
   if (b && b.dataset.dttc) { lerCamposDica(); const i = DI.ttc.indexOf(b.dataset.dttc); if (i >= 0) DI.ttc.splice(i, 1); else DI.ttc.push(b.dataset.dttc); return redesenharDica(); }
   if (t.id === 'dtreino') { lerCamposDica(); if (DI.orig === 'treino' && !DI.prof) DI.prof = ultimoProf(); return redesenharDica(); }
@@ -1990,6 +1995,7 @@ function cliqueDica(e) {
       criada: DI.criada || hoje(), mt: Date.now(), prox: DI.star && (!velha || !velha.star) ? hoje() : DI.prox,
     }));
     if (velha) S.dicas[S.dicas.indexOf(velha)] = nova; else S.dicas.push(nova);
+    dicaNosMapas(nova, DI.mapas || []);
     S.colet.forEach((c) => { const quer = (DI.colet || []).indexOf(c.id) >= 0, tem = c.itens.indexOf(nova.id) >= 0; if (quer && !tem) { c.itens.push(nova.id); c.mt = Date.now(); } else if (!quer && tem) { c.itens = c.itens.filter((id) => id !== nova.id); c.mt = Date.now(); } });
     const de = DI.de && dicaPorId(DI.de);
     if (de && !de.liga.some((l) => l.id === nova.id)) { de.liga.push({ id: nova.id, se: DI.deSe || '' }); de.mt = Date.now(); }
@@ -4490,6 +4496,30 @@ function normMapas(v, velho) {
   else if (velho && typeof velho === 'object' && Array.isArray(velho.aulas) && (velho.aulas.length || (velho.trechos || []).length)) r.push(um(velho, 'mp-1', 'Meu mapa', '')); // o mapa único de antes vira "Meu mapa"
   return r.slice(0, 60);
 }
+// 13/12 (pedido do Carlos): da Nova dica direto para o mapa. Trecho da dica no mapa tem id "<id da dica>-<n>".
+function mapaPorId(id) { return id === 'geral' ? S.mapaGeral : S.mapas.find((m) => m.id === id); }
+function dicaDoTrecho(tid) { const k = String(tid).lastIndexOf('-'); return k > 0 ? dicaPorId(tid.slice(0, k)) : null; }
+function mapasDaDica(did) { const p = did + '-'; return [{ id: 'geral', m: S.mapaGeral }].concat(S.mapas.map((m) => ({ id: m.id, m }))).filter((o) => o.m.trechos.some((t) => t.id.indexOf(p) === 0)).map((o) => o.id); }
+function dicaNosMapas(d, ids) {
+  const p = d.id + '-', titulo = d.faca.split('\n')[0].trim().slice(0, 80) || 'Trecho';
+  const quer = [];
+  d.refs.forEach((r, i) => { if (r.ts != null && r.fim != null) quer.push({ id: p + i, aula: r.aula, ini: r.ts, fim: r.fim, nome: r.nome || (d.refs.filter((o) => o.ts != null && o.fim != null).length > 1 ? titulo + ' (' + (i + 1) + ')' : titulo) }); });
+  const ids2 = new Set(quer.map((t) => t.id));
+  ['geral'].concat(S.mapas.map((m) => m.id)).forEach((mid) => {
+    const M = mapaPorId(mid); if (!M) return;
+    const antes = JSON.stringify([M.aulas, M.trechos, M.links]);
+    const usa = ids.indexOf(mid) >= 0;
+    // tira os trechos desta dica que não valem mais (ou todos, se desmarcou o mapa)
+    const sai = new Set(M.trechos.filter((t) => t.id.indexOf(p) === 0 && (!usa || !ids2.has(t.id))).map((t) => 't:' + t.id));
+    if (sai.size) { M.trechos = M.trechos.filter((t) => !sai.has('t:' + t.id)); M.links = M.links.filter((l) => !sai.has(l.a) && !sai.has(l.b)); }
+    if (usa) {
+      quer.forEach((t) => { const o = M.trechos.find((x) => x.id === t.id); if (o) Object.assign(o, t); else M.trechos.push(Object.assign({}, t)); if (M.aulas.indexOf(t.aula) < 0) M.aulas.push(t.aula); });
+      d.refs.forEach((r) => { if ((r.ts == null || r.fim == null) && BYID.has(r.aula) && M.aulas.indexOf(r.aula) < 0) M.aulas.push(r.aula); });
+    }
+    if (JSON.stringify([M.aulas, M.trechos, M.links]) !== antes) M.mt = Date.now();
+  });
+  if (ids.length && d.refs.length) toast('Dica salva e posta no mapa');
+}
 // O protótipo (prototipo-mapa.html, no mesmo endereço do app do PC) guardava o mapa à parte: traz uma vez para o app.
 function migrarMapaProto() {
   if (!LOCAL || S.mapas.some((m) => m.aulas.length) || S.imp.indexOf('mapa-proto') >= 0) return;
@@ -4641,7 +4671,7 @@ function mapaMontar() {
     const v = velhos.get(n.id), p = M.pos[n.id];
     if (v) { n.x = v.x; n.y = v.y; } else if (p) { n.x = p[0]; n.y = p[1]; }
     else {
-      MC.novos = true;
+      MC.novos = true; MC.qtdNovos = (MC.qtdNovos || 0) + 1;
       const a = n.kind === 'trecho' && (nmap.get('a:' + n.tr.aula));
       if (a && (a.x != null)) { n.x = a.x + (Math.random() - 0.5) * 200; n.y = a.y + 160 + Math.random() * 60; }
       else { const ang = i * 2.399, r = 140 * Math.sqrt(i + 1); n.x = Math.cos(ang) * r; n.y = Math.sin(ang) * r; }
@@ -4868,8 +4898,9 @@ function ligarMapa() {
   const primeira = !MC.cam;
   if (primeira) MC.cam = { x: 0, y: 0, k: 0.75 };
   mapaMontar(); mapaLegenda(); mapaTamanho();
-  if (MC.novos && MC.nodes.length) { MC.alfa = 1; for (let i = 0; i < 400; i++) mapaPasso(); MC.novos = false; mapaGravar(); }
+  if (MC.novos && MC.nodes.length) { const tudo = (MC.qtdNovos || 0) >= MC.nodes.length; MC.alfa = tudo ? 1 : 0.35; for (let i = 0; i < (tudo ? 400 : 120); i++) mapaPasso(); MC.novos = false; mapaGravar(); }
   else MC.alfa = Math.max(MC.alfa, 0.05);
+  MC.qtdNovos = 0;
   if (primeira) mapaCentralizar();
   if (MC.sel && !MC.nmap.has(MC.sel)) MC.sel = null;
   if (MC.sel) mapaPainel();
@@ -4982,6 +5013,7 @@ function mapaPainel() {
     (toca ? '<video id="mpv" controls preload="metadata" src="/video?id=' + encodeURIComponent(x.id) + '#t=' + ini + '"></video>' : mapaMini(x, ini, fim)) +
     '<h3>' + esc(n.kind === 'trecho' ? n.tr.nome : x.t) + '</h3>' +
     '<p class="mcurso">' + (n.kind === 'trecho' ? 'Trecho de <b>' + esc(mapaTitulo(x)) + '</b> · ' : '') + esc(x.c) + '</p>' +
+    (n.kind === 'trecho' && dicaDoTrecho(n.tr.id) ? '<p class="monde">📝 Vem da dica <b>' + esc(curto(dicaDoTrecho(n.tr.id))) + '</b> · <button class="lk" data-mp="verdica">Abrir a dica</button></p>' : '') +
     (V.onde ? '<p class="monde">🗺 Está em: <b>' + esc((V.onde[n.id] || []).join(', ')) + '</b></p>' : '') +
     '<div class="mchips">' + (n.kind === 'trecho' ? '<span class="mchip t">⏱ ' + tempo(n.tr.ini) + ' – ' + tempo(n.tr.fim) + '</span>' : '<span class="mchip t">' + Math.round(x.min || 0) + ' min</span>') + tags.map((t) => '<span class="mchip">' + esc(t) + '</span>').join('') + '</div>' +
     '<div class="macoes"><button class="btn primary" data-mp="ligar">🔗 Ligar a outra bolinha</button>' + (n.kind === 'trecho' && toca ? '<button class="btn" data-mp="repetir">▶ Ver o trecho</button>' : '') +
@@ -5089,6 +5121,7 @@ function mapaClique(e) {
   if (p === 'player') { if (v) v.pause(); return abrirPlayer(n.x0.id, b, v ? Math.floor(v.currentTime) : (n.kind === 'trecho' ? n.tr.ini : null)); }
   if (p === 'vlc') return chamarLocal('/api/abrir', n.x0.id, n.kind === 'trecho' ? n.tr.ini : null, n.kind === 'trecho' ? n.tr.fim : null);
   if (p === 'tirar') return mapaTirar(n);
+  if (p === 'verdica') { const d = dicaDoTrecho(n.tr.id); if (d) { if (v) v.pause(); abrirDica(d.id); } return; }
   if (p === 'trecho') { MC.tr = { ini: null, fim: null, nome: '' }; mapaPainel(); const c = document.getElementById(v ? 'mtnome' : 'mtini'); if (c) c.focus(); return; }
   if (p === 'tcancelar') { MC.tr = null; return mapaPainel(); }
   if (p === 'tini' || p === 'tfim') {
