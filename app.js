@@ -78,7 +78,7 @@ const LS = 'tatame2.';
 function lsGet(k, d) { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) { /* navegador sem armazenamento */ } }
 
-function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], crg: {}, pres: {}, planos: [], colet: [], mapa: normMapa(null), t: 0 }; }
+function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], crg: {}, pres: {}, planos: [], colet: [], mapas: [], t: 0 }; }
 function normCustom(c) {
   const r = { pos: {}, tec: {}, con: {}, tipo: {} };
   if (c && typeof c === 'object') ['pos', 'tec', 'con', 'tipo'].forEach((g) => {
@@ -159,7 +159,7 @@ function normalizar(o) {
   e.pres = normPres(o.pres);
   e.planos = normPlanos(o.planos, e.custom);
   e.colet = normColet(o.colet, e.custom);
-  e.mapa = normMapa(o.mapa);
+  e.mapas = normMapas(o.mapas, o.mapa); // 13/12: vários mapas com nome (antes era um só, S.mapa)
   e.t = +o.t || 0;
   return e;
 }
@@ -175,7 +175,7 @@ F.tipos = tiposAtuais(Array.isArray(F.tipos) ? F.tipos : []);
 // ---------------- Sincronização com a conta (db) ----------------
 const Sync = { estado: LOCAL ? 'local-pc' : 'navegador', ref: null, enviando: false, sujo: false, timer: null };
 function setSync(e) { Sync.estado = e; if (tab === 'dados') render(); }
-function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length || Object.keys(e.crg).length || Object.keys(e.pres).length || (e.planos || []).length || (e.colet || []).length || (e.mapa && e.mapa.aulas.length); }
+function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length || Object.keys(e.crg).length || Object.keys(e.pres).length || (e.planos || []).length || (e.colet || []).length || (e.mapas || []).length; }
 async function iniciarSync() {
   if (LOCAL || !window.claude || typeof window.claude.use !== 'function') return;
   try {
@@ -245,7 +245,7 @@ async function assinaturaApp() {
   } catch (e) { return ''; }
 }
 function recarregarSePuder() {
-  if (DI || ED || PL || MC.tr || MC.modal) { // tem algo aberto: não recarrega no meio, só avisa
+  if (DI || ED || PL || MC.tr || MC.modal || MC.dlg) { // tem algo aberto: não recarrega no meio, só avisa
     if (!document.getElementById('appvelha')) document.body.insertAdjacentHTML('beforeend', '<div id="appvelha" class="appvelha" role="alert">O Tatame foi atualizado. Salve o que está escrevendo e toque em <button class="btn primary" id="appreload">Recarregar</button></div>');
     return;
   }
@@ -276,7 +276,8 @@ function juntarEstados(fora, meu) {
   const coFora = new Map(fora.colet.map((p) => [p.id, p])), coMeus = new Set(meu.colet.map((p) => p.id));
   r.colet = meu.colet.map((p) => { const f = coFora.get(p.id); return f && (f.mt || 0) > (p.mt || 0) ? f : p; }).concat(fora.colet.filter((p) => !coMeus.has(p.id)));
   r.imp = [...new Set(meu.imp.concat(fora.imp))];
-  r.mapa = (fora.mapa.mt || 0) > (meu.mapa.mt || 0) ? fora.mapa : meu.mapa;
+  const mpFora = new Map(fora.mapas.map((m) => [m.id, m])), mpMeus = new Set(meu.mapas.map((m) => m.id));
+  r.mapas = meu.mapas.map((m) => { const f = mpFora.get(m.id); return f && (f.mt || 0) > (m.mt || 0) ? f : m; }).concat(fora.mapas.filter((m) => !mpMeus.has(m.id)));
   r.custom = {}; ['pos', 'tec', 'con', 'tipo'].forEach((g) => { r.custom[g] = Object.assign({}, fora.custom[g], meu.custom[g]); });
   const cids = new Set(meu.ttcats.map((c) => c.id));
   r.ttcats = meu.ttcats.concat(fora.ttcats.filter((c) => !cids.has(c.id)));
@@ -2290,7 +2291,7 @@ function render() {
   const voltaK = rolagemKanban();
   m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'planos' ? vPlanos() : tab === 'plano' ? vPlano() : tab === 'coletaneas' ? vColetaneas() : tab === 'coletanea' ? vColetanea() : tab === 'cronograma' ? vCronograma() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'testado' ? vTestado() : tab === 'importantes' ? vImportantes() : tab === 'biblioteca' ? vBusca() + vBiblioteca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : tab === 'mapa' ? vMapa() : vDados();
   if (tab === 'mapa') ligarMapa(); else if (MC.el || document.body.classList.contains('commapa')) sairDoMapa();
-  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, crg: S.crg, pres: S.pres, planos: S.planos, colet: S.colet, mapa: S.mapa, t: S.t });
+  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, crg: S.crg, pres: S.pres, planos: S.planos, colet: S.colet, mapas: S.mapas, t: S.t });
   document.getElementById('nq').textContent = S.queue.length ? S.queue.length : '';
   const semTreino = !S.dicas.some((d) => d.orig === 'treino' && d.data >= segundaDe(hoje()));
   document.getElementById('nt').textContent = semTreino ? '•' : '';
@@ -4423,7 +4424,8 @@ document.addEventListener('error', (e) => { if (e.target && e.target.classList &
 // ---------------- Mapa de conexões (13/12: saiu do protótipo e entrou no app) ----------------
 // Grafo estilo Obsidian, só no computador: aulas e trechos (aula + início–fim) são bolinhas; de perto viram cartões.
 // "Minhas conexões" têm um motivo (Variação de, Continua em…); as automáticas são calculadas (cinzas tracejadas).
-// Fica em S.mapa = { aulas:[ids], trechos:[{id, aula, ini, fim, nome}], links:[{id, a, b, tipo, nota}], pos:{nó:[x,y]}, mt }
+// 13/12 (pedido do Carlos): vários mapas com nome, que ele cria, renomeia e apaga. S.mapas = [{ id:'mp-…', nome, criado, aulas, trechos, links, pos, mt }]
+// Cada mapa = { aulas:[ids], trechos:[{id, aula, ini, fim, nome}], links:[{id, a, b, tipo, nota}], pos:{nó:[x,y]}, mt }. MA() = o mapa aberto.
 // Nó = 'a:<id da aula>' ou 't:<id do trecho>'. Sincroniza com o resto do estado (o mais novo pelo mt vence).
 // Função declarada (hoisted): normalizar() a usa logo no carregamento.
 function normMapa(m) {
@@ -4448,12 +4450,20 @@ function normMapa(m) {
   r.mt = +m.mt || 0;
   return r;
 }
+function normMapas(v, velho) {
+  const r = [];
+  const um = (m, id, nome, criado) => { const x = normMapa(m); x.id = id; x.nome = String(nome || '').trim().slice(0, 60) || 'Mapa sem nome'; x.criado = /^\d{4}-\d{2}-\d{2}$/.test(criado || '') ? criado : ''; return x; };
+  if (Array.isArray(v)) v.forEach((m) => { if (m && typeof m.id === 'string' && /^mp-[a-z0-9]{1,20}$/.test(m.id) && !r.some((o) => o.id === m.id)) r.push(um(m, m.id, m.nome, m.criado)); });
+  else if (velho && typeof velho === 'object' && Array.isArray(velho.aulas) && (velho.aulas.length || (velho.trechos || []).length)) r.push(um(velho, 'mp-1', 'Meu mapa', '')); // o mapa único de antes vira "Meu mapa"
+  return r.slice(0, 60);
+}
 // O protótipo (prototipo-mapa.html, no mesmo endereço do app do PC) guardava o mapa à parte: traz uma vez para o app.
 function migrarMapaProto() {
-  if (!LOCAL || S.mapa.aulas.length || S.imp.indexOf('mapa-proto') >= 0) return;
+  if (!LOCAL || S.mapas.some((m) => m.aulas.length) || S.imp.indexOf('mapa-proto') >= 0) return;
   let p = null; try { p = JSON.parse(localStorage.getItem('tatame.mapaProto.v1')); } catch (e) { p = null; }
   if (!p || !Array.isArray(p.aulas) || !p.aulas.length) return;
-  S.mapa = normMapa(p); S.mapa.mt = Date.now(); S.imp.push('mapa-proto'); salvar();
+  const m = normMapas([Object.assign({}, p, { id: 'mp-proto', nome: 'Omoplata (do protótipo)', criado: hoje() })])[0]; m.mt = Date.now();
+  S.mapas.push(m); S.imp.push('mapa-proto'); salvar();
 }
 
 const MAPA_MOT = {
@@ -4489,13 +4499,63 @@ const MAPA_EXEMPLO = {
   ],
 };
 
-// estado da tela (não vai para a conta): câmera, filtros, seleção. Posições e conexões ficam em S.mapa.
+// estado da tela (não vai para a conta): câmera, filtros, seleção. Posições e conexões ficam em MA().
 const MC = {
   nodes: [], nmap: new Map(), edges: [], alfa: 0, novos: false, pedido: false, cv: null, ctx: null, el: null, W: 0, H: 0, dpr: 1, imgs: new Map(), cores: null, posCor: new Map(),
-  cam: null, sel: null, hover: null, ligar: null, tr: null, modal: null,
+  cam: null, sel: null, hover: null, ligar: null, tr: null, modal: null, dlg: null, atual: lsGet('mapaAtual', ''), nada: normMapa(null),
   ui: Object.assign({ auto: { ta: true, pos: false, cu: false, ti: false }, mot: { var: true, seq: true, def: true, ctr: true, con: true, base: true, out: true }, fPos: '', fMod: '', corPor: 'tipo' }, lsGet('mapaFiltro', {})),
   arr: { no: null, fundo: false, sx: 0, sy: 0, moveu: false, dx: 0, dy: 0 },
 };
+// o mapa aberto (se ele apagou todos, um vazio que não é salvo)
+function MA() { return S.mapas.find((m) => m.id === MC.atual) || S.mapas[0] || MC.nada; }
+function temMapa() { return S.mapas.indexOf(MA()) >= 0; }
+function mapaTrocar(id) { MC.atual = id || ''; lsSet('mapaAtual', MC.atual); MC.sel = null; MC.tr = null; MC.ligar = null; MC.modal = null; MC.dlg = null; MC.cam = null; MC.nodes = []; render(); }
+function mapaCriar(nome) {
+  const m = normMapas([{ id: 'mp-' + Date.now().toString(36), nome, criado: hoje() }])[0]; m.mt = Date.now();
+  S.mapas.push(m); salvar(); return m;
+}
+function mapaContagem(m) { const p = (n, um, v) => n + ' ' + (n === 1 ? um : v); return p(m.aulas.length, 'aula', 'aulas') + ' · ' + p(m.trechos.length, 'trecho', 'trechos') + ' · ' + p(m.links.length, 'conexão', 'conexões'); }
+// janelinha de novo mapa / renomear / apagar
+function mapaDesenharDlg() {
+  const box = document.getElementById('mdlg'), D = MC.dlg; if (!box) return;
+  if (!D) { box.innerHTML = ''; return; }
+  const M = MA();
+  let h = '<div class="mmodal" data-md="fundo"><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mdt">';
+  if (D.tipo === 'apagar') h += '<h3 id="mdt">Apagar o mapa “' + esc(M.nome) + '”?</h3><p>Saem deste mapa: ' + esc(mapaContagem(M)) + '. As aulas continuam na biblioteca. Não dá para desfazer.</p>' +
+    '<div class="mrodape"><button class="btn" data-md="cancelar">Cancelar</button><button class="btn perigo" data-md="apagar">Apagar mapa</button></div>';
+  else h += '<h3 id="mdt">' + (D.tipo === 'novo' ? 'Novo mapa' : 'Renomear o mapa') + '</h3><p>' + (D.tipo === 'novo' ? 'Dê um nome, por exemplo “Omoplata”, “Passagem de meia guarda” ou “Defesas da montada”.' : 'Novo nome para “' + esc(M.nome) + '”.') + '</p>' +
+    '<input id="mdnome" class="campo" maxlength="60" placeholder="Nome do mapa" value="' + esc(D.nome || '') + '" autocomplete="off">' +
+    (D.tipo === 'novo' ? '<label class="mdex"><input type="checkbox" id="mdex"' + (D.ex ? ' checked' : '') + '> Começar com o exemplo da omoplata</label>' : '') +
+    '<div class="mrodape"><button class="btn" data-md="cancelar">Cancelar</button><button class="btn primary" data-md="ok">' + (D.tipo === 'novo' ? 'Criar mapa' : 'Salvar nome') + '</button></div>';
+  box.innerHTML = h + '</div></div>';
+  const f = box.querySelector('#mdnome') || box.querySelector('[data-md="cancelar"]'); if (f) { f.focus(); if (f.select) f.select(); }
+}
+function mapaAbrirDlg(tipo) { MC.dlg = { tipo, nome: tipo === 'renomear' ? MA().nome : '', ex: false }; mapaDesenharDlg(); }
+function mapaPorExemplo(M) {
+  MAPA_EXEMPLO.aulas.forEach((id) => { if (M.aulas.indexOf(id) < 0) M.aulas.push(id); });
+  MAPA_EXEMPLO.trechos.forEach((tr) => { if (!M.trechos.some((o) => o.id === tr.id)) M.trechos.push(Object.assign({}, tr)); });
+  MAPA_EXEMPLO.links.forEach((l, i) => M.links.push({ id: 'lex' + i + Date.now().toString(36), a: l[0], b: l[1], tipo: l[2], nota: l[3] }));
+  M.mt = Date.now();
+}
+function mapaCliqueDlg(b) {
+  const D = MC.dlg, v = b.dataset.md, nm = document.getElementById('mdnome'), ex = document.getElementById('mdex');
+  if (nm) D.nome = nm.value; if (ex) D.ex = ex.checked;
+  if (v === 'fundo' || v === 'cancelar') { MC.dlg = null; return mapaDesenharDlg(); }
+  if (v === 'apagar') {
+    const M = MA(), nome = M.nome, i = S.mapas.indexOf(M); if (i < 0) return;
+    S.mapas.splice(i, 1); salvar();
+    const prox = S.mapas[Math.min(i, S.mapas.length - 1)];
+    toast('Mapa “' + nome + '” apagado'); return mapaTrocar(prox ? prox.id : '');
+  }
+  if (v === 'ok') {
+    const nome = String(D.nome || '').trim().slice(0, 60);
+    if (!nome) { if (nm) nm.focus(); return toast('Escreva um nome para o mapa.'); }
+    if (S.mapas.some((m) => m.nome.toLowerCase() === nome.toLowerCase() && (D.tipo === 'novo' || m !== MA()))) { if (nm) nm.focus(); return toast('Já existe um mapa com esse nome.'); }
+    if (D.tipo === 'renomear') { const M = MA(); M.nome = nome; M.mt = Date.now(); salvar(); MC.dlg = null; toast('Nome trocado'); return render(); }
+    const m = mapaCriar(nome); if (D.ex) { mapaPorExemplo(m); salvar(); }
+    toast('Mapa “' + nome + '” criado'); return mapaTrocar(m.id);
+  }
+}
 function salvarFiltroMapa() { const u = MC.ui; lsSet('mapaFiltro', { auto: u.auto, mot: u.mot, fPos: u.fPos, fMod: u.fMod, corPor: u.corPor }); }
 function mapaTitulo(x) {
   let t = String(x.t || '').replace(/^\s*(aula\s*)?\d+(\.\d+)?\s*[-–.]?\s*/i, '');
@@ -4513,9 +4573,9 @@ function mapaCorNo(n) {
   const tp = mapaTipoPrincipal(n.x0); return (MAPA_TIPO_COR.find((t) => t[0] === tp) || MAPA_TIPO_COR[MAPA_TIPO_COR.length - 1])[2];
 }
 
-// monta as bolinhas a partir de S.mapa (mantém onde já estavam)
+// monta as bolinhas a partir de MA() (mantém onde já estavam)
 function mapaMontar() {
-  const M = S.mapa, velhos = new Map(MC.nodes.map((n) => [n.id, n]));
+  const M = MA(), velhos = new Map(MC.nodes.map((n) => [n.id, n]));
   const ns = [];
   M.aulas.forEach((id) => { const x = BYID.get(id); if (x) ns.push({ id: 'a:' + id, kind: 'aula', x0: x }); });
   M.trechos.forEach((t) => { const x = BYID.get(t.aula); if (x) ns.push({ id: 't:' + t.id, kind: 'trecho', x0: x, tr: t }); });
@@ -4536,7 +4596,7 @@ function mapaMontar() {
   mapaArestas();
 }
 function mapaArestas() {
-  const E = S.mapa.links.filter((l) => MC.nmap.has(l.a) && MC.nmap.has(l.b)).map((l) => ({ a: l.a, b: l.b, tipo: l.tipo, nota: l.nota, meu: true, id: l.id }));
+  const E = MA().links.filter((l) => MC.nmap.has(l.a) && MC.nmap.has(l.b)).map((l) => ({ a: l.a, b: l.b, tipo: l.tipo, nota: l.nota, meu: true, id: l.id }));
   MC.nodes.forEach((n) => { if (n.kind === 'trecho') E.push({ a: n.id, b: 'a:' + n.tr.aula, tipo: 'ta', auto: true }); });
   const aulas = MC.nodes.filter((n) => n.kind === 'aula');
   for (let i = 0; i < aulas.length; i++) for (let j = i + 1; j < aulas.length; j++) {
@@ -4558,9 +4618,10 @@ function mapaPassa(n) {
 }
 // guarda as posições e o mapa na conta
 function mapaGravar() {
-  MC.nodes.forEach((n) => { S.mapa.pos[n.id] = [Math.round(n.x), Math.round(n.y)]; });
-  const vivos = new Set(MC.nodes.map((n) => n.id)); Object.keys(S.mapa.pos).forEach((k) => { if (!vivos.has(k)) delete S.mapa.pos[k]; });
-  S.mapa.mt = Date.now(); salvar();
+  if (!temMapa()) return;
+  MC.nodes.forEach((n) => { MA().pos[n.id] = [Math.round(n.x), Math.round(n.y)]; });
+  const vivos = new Set(MC.nodes.map((n) => n.id)); Object.keys(MA().pos).forEach((k) => { if (!vivos.has(k)) delete MA().pos[k]; });
+  MA().mt = Date.now(); salvar();
 }
 
 // ---- física (força) ----
@@ -4722,19 +4783,23 @@ function mapaDesenhar() {
 // ---- a tela ----
 function vMapa() {
   if (!PC) return '<h2 class="mapah">Mapa de conexões</h2><div class="empty">O mapa de conexões é para o computador (mouse e tela grande). Abra o Tatame no PC para ver e ligar as aulas.</div>';
-  const vazio = !S.mapa.aulas.length && !S.mapa.trechos.length;
+  const M = MA(), tem = temMapa(), vazio = !M.aulas.length && !M.trechos.length;
+  const escolhe = '<div class="mescolhe">' + (tem ? '<select id="mmapa" aria-label="Escolher o mapa">' + S.mapas.map((m) => '<option value="' + esc(m.id) + '"' + (m === M ? ' selected' : '') + '>' + esc(m.nome) + '</option>').join('') + '</select>' +
+    '<button class="btn" data-mp="renomear" title="Renomear este mapa">✎ Renomear</button><button class="btn danger" data-mp="apagar" title="Apagar este mapa">Apagar</button>' : '') +
+    '<button class="btn" data-mp="novo">+ Novo mapa</button></div>';
   return '<div class="mapa" id="mapa">' +
-    '<div class="mtop"><h2>Mapa de conexões</h2>' +
-      '<div class="mbusca"><input id="mbq" type="search" placeholder="+ Pôr uma aula da biblioteca no mapa…" autocomplete="off" aria-label="Procurar aula para pôr no mapa"><div class="mres" id="mres" hidden></div></div>' +
+    '<div class="mtop"><h2>Mapas</h2>' + escolhe +
+      (!tem ? '' : '<div class="mbusca"><input id="mbq" type="search" placeholder="+ Pôr uma aula da biblioteca no mapa…" autocomplete="off" aria-label="Procurar aula para pôr no mapa"><div class="mres" id="mres" hidden></div></div>') +
       '<label class="mcor">Cor das bolinhas <select id="mcorpor"><option value="tipo"' + (MC.ui.corPor === 'tipo' ? ' selected' : '') + '>por tipo</option><option value="pos"' + (MC.ui.corPor === 'pos' ? ' selected' : '') + '>por posição</option></select></label>' +
       '<button class="btn" data-mp="centro">Centralizar</button></div>' +
     '<canvas id="mcv"></canvas>' +
     '<aside class="mleg" id="mleg" aria-label="Legenda e filtros do mapa"></aside>' +
     '<aside class="mpainel" id="mpainel" hidden></aside>' +
     '<div class="maviso" id="maviso" hidden></div>' +
-    (vazio ? '<div class="mvazio"><h3>Seu mapa está vazio</h3><p>Procure uma aula no campo lá em cima para pôr no mapa. Depois abra a aula e use <b>🔗 Ligar a outra bolinha</b>.</p><button class="btn primary" data-mp="exemplo">Começar com o exemplo da omoplata</button></div>' : '') +
+    (!tem ? '<div class="mvazio"><h3>Nenhum mapa ainda</h3><p>Crie um mapa para cada assunto que você quer estudar ligando aulas e trechos (ex.: “Omoplata”, “Passagem de meia guarda”).</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-mp="novo">+ Criar um mapa</button><button class="btn" data-mp="exemplo">Criar com o exemplo da omoplata</button></div></div>'
+      : vazio ? '<div class="mvazio"><h3>O mapa “' + esc(M.nome) + '” está vazio</h3><p>Procure uma aula no campo lá em cima para pôr no mapa. Depois abra a aula e use <b>🔗 Ligar a outra bolinha</b>.</p><button class="btn primary" data-mp="exemplo">Começar com o exemplo da omoplata</button></div>' : '') +
     '<div class="mdica">Roda do mouse: zoom (de perto viram cartões) · arraste o fundo para andar · arraste uma bolinha para mudar de lugar · clique para abrir</div>' +
-    '<div id="mmodal"></div></div>';
+    '<div id="mmodal"></div><div id="mdlg"></div></div>';
 }
 // depois de desenhar a tela: liga o canvas e os cliques (a tela é refeita a cada render)
 function ligarMapa() {
@@ -4815,7 +4880,7 @@ function mapaFocar(id) { const n = MC.nmap.get(id); if (!n) return; const L0 = m
 // ---- legenda e filtros ----
 function mapaLegenda() {
   const el = document.getElementById('mleg'); if (!el) return;
-  const u = MC.ui, conta = (t) => S.mapa.links.filter((l) => l.tipo === t).length;
+  const u = MC.ui, conta = (t) => MA().links.filter((l) => l.tipo === t).length;
   const amostra = (cor, trac) => '<span class="mamostra' + (trac ? ' trac' : '') + '" style="border-color:' + cor + '"></span>';
   const posUsadas = [...new Set(MC.nodes.flatMap((n) => n.x0.pos || []))].sort((a, b) => String(POSL[a] || a).localeCompare(String(POSL[b] || b)));
   let h = '<h3>Minhas conexões</h3>' + Object.keys(MAPA_MOT).map((k) => '<label><input type="checkbox" data-mmot="' + k + '"' + (u.mot[k] ? ' checked' : '') + '>' + amostra(MAPA_MOT[k].cor, MAPA_MOT[k].trac) + MAPA_MOT[k].nome + (MAPA_MOT[k].seta ? ' →' : '') + '<span class="n">' + conta(k) + '</span></label>').join('') +
@@ -4827,7 +4892,7 @@ function mapaLegenda() {
   if (u.corPor === 'tipo') h += MAPA_TIPO_COR.map((t) => '<span class="mcorl"><span class="mbola" style="background:' + t[2] + '"></span>' + t[1] + '</span>').join('');
   else h += posUsadas.filter((p) => p !== 'geral').concat(['geral']).map((p) => '<span class="mcorl"><span class="mbola" style="background:' + mapaCorPos(p) + '"></span>' + esc(POSL[p] || p) + '</span>').join('');
   h += '<span class="mcorl"><span class="mbola trac"></span>Trecho (borda tracejada)</span>';
-  if (MC.nodes.length) h += '<p class="mrod">' + S.mapa.aulas.length + ' aulas · ' + S.mapa.trechos.length + ' trechos · ' + S.mapa.links.length + ' conexões<br><button class="lk" data-mp="esvaziar">Esvaziar o mapa</button></p>';
+  if (MC.nodes.length) h += '<p class="mrod">' + MA().aulas.length + ' aulas · ' + MA().trechos.length + ' trechos · ' + MA().links.length + ' conexões<br><button class="lk" data-mp="esvaziar">Esvaziar o mapa</button></p>';
   el.innerHTML = h;
 }
 
@@ -4848,7 +4913,7 @@ function mapaMini(x, ini, fim) {
 function mapaPainel() {
   const el = document.getElementById('mpainel'), n = MC.nmap.get(MC.sel); if (!el) return; if (!n) return mapaSelecionar(null);
   const x = n.x0, ini = n.kind === 'trecho' ? n.tr.ini : (x.ini || 0), fim = n.kind === 'trecho' ? n.tr.fim : null, TR = MC.tr;
-  const minhas = S.mapa.links.filter((l) => l.a === n.id || l.b === n.id);
+  const minhas = MA().links.filter((l) => l.a === n.id || l.b === n.id);
   const autos = MC.edges.filter((e) => e.auto && MC.ui.auto[e.tipo] && (e.a === n.id || e.b === n.id));
   const tags = (x.pos || []).map((p) => POSL[p] || p).concat((x.tipo || []).map((t) => TIPOL[t] || t), [MODL[x.mod] || 'Kimono e NO GI']);
   const toca = LOCAL && tocaNoNavegador(x);
@@ -4909,7 +4974,7 @@ function mapaCliqueModal(b) {
   if (v === 'inv') { const t = M.de; M.de = M.para; M.para = t; return mapaDesenharModal(); }
   if (v === 'salvar' && M.tipo) {
     if (M.tipo === 'out' && !M.nota.trim()) return toast('No “Outro”, escreva o motivo na nota.');
-    S.mapa.links.push({ id: 'l' + Date.now().toString(36), a: M.de, b: M.para, tipo: M.tipo, nota: M.nota.trim().slice(0, 300) });
+    MA().links.push({ id: 'l' + Date.now().toString(36), a: M.de, b: M.para, tipo: M.tipo, nota: M.nota.trim().slice(0, 300) });
     const nome = MAPA_MOT[M.tipo].nome; MC.modal = null; mapaDesenharModal();
     mapaArestas(); mapaGravar(); mapaLegenda(); mapaAquecer(0.3); if (MC.sel) mapaPainel(); toast('Conexão salva: ' + nome);
   }
@@ -4917,9 +4982,9 @@ function mapaCliqueModal(b) {
 
 // ---- cliques, filtros e busca ----
 function mapaPorNaTela(id) {
-  if (S.mapa.aulas.indexOf(id) < 0) {
-    S.mapa.aulas.push(id); const C = MC.cam;
-    S.mapa.pos['a:' + id] = [Math.round(-C.x + (Math.random() - 0.5) * 80), Math.round(-C.y + (Math.random() - 0.5) * 80)];
+  if (MA().aulas.indexOf(id) < 0) {
+    MA().aulas.push(id); const C = MC.cam;
+    MA().pos['a:' + id] = [Math.round(-C.x + (Math.random() - 0.5) * 80), Math.round(-C.y + (Math.random() - 0.5) * 80)];
     mapaMontar(); MC.novos = false; mapaGravar(); mapaLegenda(); mapaAquecer(0.4);
     const vz = MC.el && MC.el.querySelector('.mvazio'); if (vz) vz.remove();
   }
@@ -4927,25 +4992,24 @@ function mapaPorNaTela(id) {
 }
 function mapaClique(e) {
   const t = e.target;
+  const md = t.closest('[data-md]'); if (md) { if (md.dataset.md === 'fundo' && t !== md) return; return mapaCliqueDlg(md); }
   const mm = t.closest('[data-mm]'); if (mm) { if (mm.dataset.mm === 'fundo' && t !== mm) return; return mapaCliqueModal(mm); }
   const add = t.closest('[data-madd]'); if (add) { const r = document.getElementById('mres'), q = document.getElementById('mbq'); r.hidden = true; q.value = ''; return mapaPorNaTela(add.dataset.madd); }
   if (!t.closest('.mbusca')) { const r = document.getElementById('mres'); if (r) r.hidden = true; }
   const ir = t.closest('[data-mir]'); if (ir) { mapaSelecionar(ir.dataset.mir); mapaFocar(ir.dataset.mir); return; }
   const del = t.closest('[data-mdel]');
-  if (del) { S.mapa.links = S.mapa.links.filter((l) => l.id !== del.dataset.mdel); mapaArestas(); mapaGravar(); mapaLegenda(); mapaPainel(); mapaPedir(); return toast('Conexão apagada'); }
+  if (del) { MA().links = MA().links.filter((l) => l.id !== del.dataset.mdel); mapaArestas(); mapaGravar(); mapaLegenda(); mapaPainel(); mapaPedir(); return toast('Conexão apagada'); }
   const b = t.closest('[data-mp]'); if (!b) return;
   const p = b.dataset.mp, n = MC.nmap.get(MC.sel), v = document.getElementById('mpv');
   if (p === 'centro') return mapaCentralizar();
   if (p === 'exemplo') {
-    const M = S.mapa;
-    MAPA_EXEMPLO.aulas.forEach((id) => { if (M.aulas.indexOf(id) < 0) M.aulas.push(id); });
-    MAPA_EXEMPLO.trechos.forEach((tr) => { if (!M.trechos.some((o) => o.id === tr.id)) M.trechos.push(Object.assign({}, tr)); });
-    MAPA_EXEMPLO.links.forEach((l, i) => M.links.push({ id: 'lex' + i + Date.now().toString(36), a: l[0], b: l[1], tipo: l[2], nota: l[3] }));
-    M.mt = Date.now(); salvar(); MC.cam = null; MC.nodes = []; return render();
+    let M = MA(); if (!temMapa()) { M = mapaCriar(S.mapas.some((m) => m.nome === 'Omoplata (exemplo)') ? 'Omoplata (exemplo ' + (S.mapas.length + 1) + ')' : 'Omoplata (exemplo)'); MC.atual = M.id; lsSet('mapaAtual', M.id); }
+    mapaPorExemplo(M); salvar(); MC.cam = null; MC.nodes = []; return render();
   }
+  if (p === 'novo' || p === 'renomear' || p === 'apagar') return mapaAbrirDlg(p);
   if (p === 'esvaziar') {
-    if (!confirm('Esvaziar o mapa? Saem todas as aulas, trechos e conexões do mapa (as aulas continuam na biblioteca).')) return;
-    S.mapa = normMapa(null); S.mapa.mt = Date.now(); salvar(); MC.sel = null; MC.cam = null; MC.nodes = []; return render();
+    if (!confirm('Esvaziar o mapa “' + MA().nome + '”? Saem todas as aulas, trechos e conexões do mapa (as aulas continuam na biblioteca).')) return;
+    const M = MA(); M.aulas = []; M.trechos = []; M.links = []; M.pos = {}; M.mt = Date.now(); salvar(); MC.sel = null; MC.cam = null; MC.nodes = []; return render();
   }
   if (!n) return;
   if (p === 'fechar') return mapaSelecionar(null);
@@ -4954,7 +5018,7 @@ function mapaClique(e) {
   if (p === 'player') { if (v) v.pause(); return abrirPlayer(n.x0.id, b, v ? Math.floor(v.currentTime) : (n.kind === 'trecho' ? n.tr.ini : null)); }
   if (p === 'vlc') return chamarLocal('/api/abrir', n.x0.id, n.kind === 'trecho' ? n.tr.ini : null, n.kind === 'trecho' ? n.tr.fim : null);
   if (p === 'tirar') {
-    const M = S.mapa;
+    const M = MA();
     if (n.kind === 'aula') { const fora = new Set([n.id].concat(M.trechos.filter((tr) => tr.aula === n.x0.id).map((tr) => 't:' + tr.id))); M.aulas = M.aulas.filter((id) => id !== n.x0.id); M.trechos = M.trechos.filter((tr) => tr.aula !== n.x0.id); M.links = M.links.filter((l) => !fora.has(l.a) && !fora.has(l.b)); }
     else { M.trechos = M.trechos.filter((tr) => 't:' + tr.id !== n.id); M.links = M.links.filter((l) => l.a !== n.id && l.b !== n.id); }
     mapaSelecionar(null); mapaMontar(); mapaGravar(); mapaLegenda(); mapaAquecer(0.4); return toast('Saiu do mapa');
@@ -4971,7 +5035,7 @@ function mapaClique(e) {
     mapaLerTrecho(); const TR = MC.tr; TR.nome = String(TR.nome || '').trim();
     if (TR.ini == null || TR.fim == null || TR.fim <= TR.ini) return toast('Marque o início e depois o fim (o fim tem que vir depois).');
     if (!TR.nome) { const c = document.getElementById('mtnome'); if (c) c.focus(); return toast('Dê um nome ao trecho.'); }
-    const id = 'u' + Date.now().toString(36), aula = n.x0.id, M = S.mapa;
+    const id = 'u' + Date.now().toString(36), aula = n.x0.id, M = MA();
     if (M.aulas.indexOf(aula) < 0) M.aulas.push(aula);
     M.trechos.push({ id, aula, ini: TR.ini, fim: TR.fim, nome: TR.nome.slice(0, 120) });
     MC.tr = null; mapaMontar(); MC.novos = false; mapaGravar(); mapaLegenda(); mapaAquecer(0.5); mapaSelecionar('t:' + id);
@@ -4985,6 +5049,8 @@ function mapaMuda(e) {
   else if (t.id === 'mfpos') u.fPos = t.value;
   else if (t.id === 'mfmod') u.fMod = t.value;
   else if (t.id === 'mcorpor') { u.corPor = t.value; mapaLegenda(); }
+  else if (t.id === 'mmapa') return mapaTrocar(t.value);
+  else if (t.id === 'mdex') { if (MC.dlg) MC.dlg.ex = t.checked; return; }
   else return;
   salvarFiltroMapa(); if (MC.sel && !MC.tr) mapaPainel(); mapaPedir();
 }
@@ -4993,13 +5059,15 @@ function mapaDigita(e) {
   const r = document.getElementById('mres'), q = palavrasBuscaMapa(e.target.value);
   if (!q.length) { r.hidden = true; return; }
   const xs = L.filter((x) => { const s = semAcento(x.t + ' ' + x.c + ' ' + (x.prof || '')); return q.every((w) => s.indexOf(w) >= 0); }).slice(0, 12);
-  r.innerHTML = xs.length ? xs.map((x) => '<button data-madd="' + esc(x.id) + '">' + esc(x.t) + (S.mapa.aulas.indexOf(x.id) >= 0 ? ' <b class="ja">· já está no mapa</b>' : '') + '<small>' + esc(x.c) + '</small></button>').join('') : '<p class="note" style="margin:8px">Nenhuma aula com essas palavras.</p>';
+  r.innerHTML = xs.length ? xs.map((x) => '<button data-madd="' + esc(x.id) + '">' + esc(x.t) + (MA().aulas.indexOf(x.id) >= 0 ? ' <b class="ja">· já está no mapa</b>' : '') + '<small>' + esc(x.c) + '</small></button>').join('') : '<p class="note" style="margin:8px">Nenhuma aula com essas palavras.</p>';
   r.hidden = false;
 }
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.id === 'mdnome') { e.preventDefault(); const b = document.querySelector('[data-md="ok"]'); if (b) b.click(); } });
 function palavrasBuscaMapa(s) { return semAcento(s).split(/\s+/).filter(Boolean); }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || tab !== 'mapa' || !MC.el) return;
   if (!document.getElementById('player').hidden || !document.getElementById('modal').hidden) return;
+  if (MC.dlg) { MC.dlg = null; mapaDesenharDlg(); return; }
   if (MC.modal) { MC.modal = null; mapaDesenharModal(); return; }
   const r = document.getElementById('mres'); if (r && !r.hidden) { r.hidden = true; return; }
   if (MC.ligar) return mapaCancelarLigar();
