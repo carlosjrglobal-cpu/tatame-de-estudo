@@ -95,7 +95,7 @@ function normDica(d, cu) {
   // vídeos ligados: cada um é uma aula, com trecho opcional (de–até). Dicas antigas tinham uma aula só.
   const refs = (Array.isArray(d.refs) ? d.refs : d.aula ? [{ aula: d.aula, ts: d.ts, fim: d.fim }] : [])
     .filter((r) => r && typeof r.aula === 'string' && r.aula).slice(0, 10)
-    .map((r) => { const a = seg(r.ts), z = seg(r.fim); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null }; });
+    .map((r) => { const a = seg(r.ts), z = seg(r.fim); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null, nome: String(r.nome || '').trim().slice(0, 80) }; }); // nome do trecho (13/12)
   return {
     id: d.id, k: KINDL[d.k] ? d.k : 'dica', imp: !!d.imp || d.k === 'trecho', // imp = "📌 Trecho importante" (12/12)
     sit: String(d.sit || '').slice(0, 300), faca: String(d.faca).slice(0, 2000), pq: String(d.pq || '').slice(0, 300),
@@ -1331,9 +1331,11 @@ function tagsDica(d) {
   return t.join('');
 }
 function trechoTxt(d) { return d.ts == null ? '' : tempo(d.ts) + (d.fim != null ? '–' + tempo(d.fim) : ''); }
+// nome + tempo do trecho, já escapado: "Entrada pela aranha · 3:10–4:20"
+function trechoRot(r) { const t = trechoTxt(r); return r.nome ? esc(r.nome) + (t ? ' · ' + t : '') : t; }
 const PREV = new Set(); // prévias abertas: "idDaDica|n" ou "ed|n" (janela)
 // na janela, a prévia usa os tempos que estão digitados (mesmo antes de salvar)
-function refAtual(r) { if (r.tsTxt === undefined) return r; const a = parseTempo(r.tsTxt), z = parseTempo(r.fimTxt); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null }; }
+function refAtual(r) { if (r.tsTxt === undefined) return r; const a = parseTempo(r.tsTxt), z = parseTempo(r.fimTxt); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null, nome: r.nome || '' }; }
 function tocaNoNavegador(x) { return /\.(mp4|m4v|webm|mov|mkv)$/i.test(x.path); }
 function previa(r, x, chave) {
   const ini = r.ts != null ? r.ts : x.ini || 0, fim = r.fim;
@@ -1352,7 +1354,7 @@ function linkRef(r, i, d) {
   const abrir = LOCAL ? ' <button class="btn quiet" data-da="abrir" data-ref="' + i + '">' + rot + '</button>'
     : ' <a class="btn quiet pc-only" href="http://localhost:' + PORTA_LOCAL + '/abrir?' + q + '" target="_blank" rel="noopener">' + rot + ' no PC</a>';
   const pv = previa(r, x, (d ? d.id : '') + '|' + i);
-  return '<li class="ref">' + pv.botao + '<div>' + (r.ts != null ? '<b>' + trechoTxt(r) + '</b> · ' : '') + '<a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.t) + '</a>' +
+  return '<li class="ref">' + pv.botao + '<div>' + (r.ts != null || r.nome ? '<b>' + trechoRot(r) + '</b> · ' : '') + '<a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.t) + '</a>' +
     ' <span class="note">· ' + esc(x.c) + '</span>' + abrir + ' ' + botaoSemana(x.id) + '</div>' + pv.video + '</li>';
 }
 // aceita youtube.com/watch?v=, youtu.be/, /shorts/, /live/, /embed/ e o tempo (t=80, t=1m20s, start=80)
@@ -1628,7 +1630,7 @@ function vDicas() {
   return h + '<div id="dres">' + resultadoDicas(ordemPos) + '</div>';
 }
 function textoDaDica(d) {
-  const aulas = d.refs.map((r) => { const x = BYID.get(r.aula); return x ? x.t + ' ' + x.c : ''; });
+  const aulas = d.refs.map((r) => { const x = BYID.get(r.aula); return (r.nome || '') + ' ' + (x ? x.t + ' ' + x.c : ''); });
   const cats = d.ttc.map((k) => (S.ttcats.find((c) => c.id === k) || {}).nome || '');
   return textoBusca([d.sit, d.faca, d.pq, d.prof, KINDL[d.k] || '', d.imp ? 'trecho importante' : '', FASES[d.fase] || ''].concat(d.pos.map((k) => rotulo('pos', k)), d.tec.map((k) => rotulo('tec', k)), d.con.map((k) => rotulo('con', k)), d.tipo.map((k) => rotulo('tipo', k)), aulas, cats).join(' | '));
 }
@@ -1690,7 +1692,7 @@ function vSequencias() {
     const ciclo = cam.has(d.id); vistos.add(d.id);
     let h = '<li>' + (se ? '<span class="gat">se ' + esc(se) + '</span>' : '') +
       '<button class="no" data-vai="' + esc(d.id) + '">' + (d.k !== 'dica' ? '<span class="tag kind">' + KINDL[d.k] + '</span> ' : '') + esc(curto(d)) +
-      (d.pos.length ? ' <small>' + esc(onde(d)) + '</small>' : '') + (d.refs.length ? ' <small>▶ ' + (d.refs.length > 1 ? d.refs.length + ' vídeos' : trechoTxt(d.refs[0]) || 'vídeo') + '</small>' : '') + '</button>';
+      (d.pos.length ? ' <small>' + esc(onde(d)) + '</small>' : '') + (d.refs.length ? ' <small>▶ ' + (d.refs.length > 1 ? d.refs.length + ' vídeos' : trechoRot(d.refs[0]) || 'vídeo') + '</small>' : '') + '</button>';
     if (ciclo) return h + ' <span class="note">(volta ao início)</span></li>';
     const filhos = d.liga.map((l) => ({ o: dicaPorId(l.id), se: l.se })).filter((r) => r.o);
     if (filhos.length) { const c2 = new Set(cam); c2.add(d.id); h += '<ul>' + filhos.map((r) => no(r.o, r.se, c2)).join('') + '</ul>'; }
@@ -1806,6 +1808,7 @@ function desenharDica() {
       const v = BYID.get(r.aula), tv = (c, t) => esc(r[t] !== undefined ? r[t] : r[c] != null ? tempo(r[c]) : '');
       const pv = v ? previa(refAtual(r), v, 'ed|' + i) : { botao: '', video: '' };
       return '<li><div class="rt ref">' + pv.botao + '<div><b>' + esc(v ? v.t : 'Aula não encontrada') + '</b> <span class="note">' + esc(v ? v.c + (dur(v) ? ' · ' + dur(v) : '') : '') + '</span></div></div>' + pv.video +
+        '<input class="campo rnome" data-rnome="' + i + '" maxlength="80" placeholder="Nome do trecho (ex.: entrada pela aranha)" aria-label="Nome do trecho" value="' + esc(r.nome || '') + '">' +
         '<div class="row" style="gap:8px"><label class="opt">de <input class="campo tm" data-rts="' + i + '" inputmode="numeric" placeholder="3:10" value="' + tv('ts', 'tsTxt') + '"></label>' +
         '<label class="opt">até <input class="campo tm" data-rfim="' + i + '" inputmode="numeric" placeholder="4:20" value="' + tv('fim', 'fimTxt') + '"></label>' +
         '<button class="btn quiet" data-rrm="' + i + '">Tirar</button>' + (DI.refs.length < 10 ? '<button class="btn quiet" data-rmais="' + i + '" title="Mais uma variação desta mesma aula, nesta dica">+ Outro trecho desta aula</button>' : '') + (DI_PL && PL && r.aula === PL.id && (DI.ra === i || (DI.ra == null && !DI.novoTr && DI.refs.map((o) => o.aula).lastIndexOf(PL.id) === i)) ? '<span class="note">◀ marcando pelo vídeo</span>' : '') + '</div></li>';
@@ -1845,6 +1848,7 @@ function lerCamposDica() {
   if (DI.orig === 'treino' && !DI.data) DI.data = hoje();
   document.querySelectorAll('[data-rts]').forEach((el) => { const r = DI.refs[+el.dataset.rts]; if (r) r.tsTxt = el.value; });
   document.querySelectorAll('[data-rfim]').forEach((el) => { const r = DI.refs[+el.dataset.rfim]; if (r) r.fimTxt = el.value; });
+  document.querySelectorAll('[data-rnome]').forEach((el) => { const r = DI.refs[+el.dataset.rnome]; if (r) r.nome = el.value.trim().slice(0, 80); });
   if (v('rq') !== undefined) DI.busca = v('rq');
   document.querySelectorAll('[data-ytt]').forEach((el) => { const y = DI.yt[+el.dataset.ytt]; if (y) y.tTxt = el.value; });
   DI.ytTxt = v('ytin');
@@ -2647,7 +2651,7 @@ function itemColet(c, d, i, n) {
   const ver = t && LOCAL && tocaNoNavegador(t.x) ? '<button class="btn quiet" data-coplay="' + esc(c.id) + '|' + i + '">▶ Daqui em diante</button>' : t && LOCAL ? '<button class="btn quiet" data-da="abrir" data-ref="' + ri + '">Abrir o vídeo</button>' : '';
   return '<li class="impit" data-dica="' + esc(d.id) + '">' + thumb + '<div class="imptx"><b><span class="conum">' + (i + 1) + '.</span> ' + esc(linhas[0]) + '</b>' +
     (meta.length ? '<div class="impmeta">' + meta.map((m) => '<span class="tag">' + esc(m) + '</span>').join('') + '</div>' : '') +
-    (t ? '<div class="note">' + (t.r.ts != null ? '<b>▶ ' + trechoTxt(t.r) + '</b> · ' : '') + esc(t.x.t) + ' · ' + esc(t.x.c) + '</div>' : '') +
+    (t ? '<div class="note">' + (t.r.ts != null || t.r.nome ? '<b>▶ ' + trechoRot(t.r) + '</b> · ' : '') + esc(t.x.t) + ' · ' + esc(t.x.c) + '</div>' : '') +
     '<div class="row impacts">' + ver + '<button class="btn quiet" data-da="ed">Editar</button>' +
     '<button class="btn quiet" data-comove="' + i + '|-1"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button><button class="btn quiet" data-comove="' + i + '|1"' + (i < n - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button>' +
     '<button class="btn quiet" data-cotira="' + esc(d.id) + '">Tirar da coletânea</button></div></div>' + video + '</li>';
@@ -2668,7 +2672,7 @@ function tocarItemSeq(Q) {
   if (!PL) return;
   PL.seq = Q;
   const head = document.querySelector('#player .phead');
-  if (head) head.insertAdjacentHTML('afterend', '<div class="coseq"><span>📚 <b>' + esc(Q.nome) + '</b> · trecho ' + (Q.j + 1) + ' de ' + Q.seq.length + ': ' + esc(curto(o.d)) + (o.t.r.ts != null ? ' <span class="note">(' + trechoTxt(o.t.r) + ')</span>' : '') + '</span>' +
+  if (head) head.insertAdjacentHTML('afterend', '<div class="coseq"><span>📚 <b>' + esc(Q.nome) + '</b> · trecho ' + (Q.j + 1) + ' de ' + Q.seq.length + ': ' + esc(curto(o.d)) + (o.t.r.ts != null || o.t.r.nome ? ' <span class="note">(' + trechoRot(o.t.r) + ')</span>' : '') + '</span>' +
     '<span class="row" style="gap:6px"><button class="btn quiet" data-pl="seqant"' + (Q.j ? '' : ' disabled') + '>⏮ Anterior</button><button class="btn quiet" data-pl="seqprox"' + (Q.j < Q.seq.length - 1 ? '' : ' disabled') + '>Próximo ⏭</button></span></div>');
   const v = document.getElementById('plv'); if (!v) return;
   const fim = o.t.r.fim;
@@ -3363,7 +3367,7 @@ function itemImportante(d) {
   else if (d.yt.length) thumb = '<a class="ytmini" href="' + esc(urlYoutube(d.yt[0])) + '" target="_blank" rel="noopener" title="Abrir no YouTube"><img src="https://i.ytimg.com/vi/' + esc(d.yt[0].v) + '/mqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span></a>';
   const linhas = d.faca.split('\n'), resto = linhas.slice(1).join(' ').trim();
   const meta = d.pos.map((k) => rotulo('pos', k)).concat(d.k !== 'dica' ? [KINDL[d.k]] : [], d.fase ? [FASES[d.fase]] : [], d.sei ? ['✓ Sei fazer'] : []);
-  const aula = x ? '<div class="note">' + (r.ts != null ? '<b>▶ ' + trechoTxt(r) + '</b> · ' : '') + esc(x.t) + ' · ' + esc(x.c) + '</div>' : '';
+  const aula = x ? '<div class="note">' + (r.ts != null || r.nome ? '<b>▶ ' + trechoRot(r) + '</b> · ' : '') + esc(x.t) + ' · ' + esc(x.c) + '</div>' : '';
   const ver = x && LOCAL && tocaNoNavegador(x) ? '<button class="btn quiet" data-impver="' + esc(x.id) + '|' + (r.ts != null ? r.ts : '') + '">Ver no player</button>'
     : x && LOCAL ? '<button class="btn quiet" data-da="abrir" data-ref="' + i + '">Abrir o vídeo</button>' : '';
   return '<li class="impit" data-dica="' + esc(d.id) + '">' + thumb + '<div class="imptx">' +
