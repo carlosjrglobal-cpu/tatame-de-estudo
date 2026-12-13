@@ -4819,7 +4819,7 @@ function vMapa() {
     '<button class="btn" data-mp="novo">+ Novo mapa</button></div>';
   return '<div class="mapa" id="mapa">' +
     '<div class="mtop"><h2>Mapas</h2>' + escolhe +
-      (!tem ? '' : '<div class="mbusca"><input id="mbq" type="search" placeholder="+ Pôr uma aula da biblioteca no mapa…" autocomplete="off" aria-label="Procurar aula para pôr no mapa"><div class="mres" id="mres" hidden></div></div>') +
+      (!tem ? '' : '<div class="mbusca"><input id="mbq" type="search" placeholder="+ Pôr uma aula no mapa…" autocomplete="off" aria-label="Procurar aula para pôr no mapa"><div class="mres" id="mres" hidden></div></div>') +
       '<label class="mcor">Cor das bolinhas <select id="mcorpor"><option value="tipo"' + (MC.ui.corPor === 'tipo' ? ' selected' : '') + '>por tipo</option><option value="pos"' + (MC.ui.corPor === 'pos' ? ' selected' : '') + '>por posição</option></select></label>' +
       '<button class="btn" data-mp="centro">Centralizar</button></div>' +
     '<canvas id="mcv"></canvas>' +
@@ -4829,7 +4829,7 @@ function vMapa() {
     (!tem ? '<div class="mvazio"><h3>Nenhum mapa ainda</h3><p>Crie um mapa para cada assunto que você quer estudar ligando aulas e trechos (ex.: “Omoplata”, “Passagem de meia guarda”).</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-mp="novo">+ Criar um mapa</button><button class="btn" data-mp="exemplo">Criar com o exemplo da omoplata</button></div></div>'
       : vazio && geral ? '<div class="mvazio"><h3>O Mapa geral está vazio</h3><p>Ele junta sozinho tudo o que estiver nos seus mapas. Crie um mapa, ou procure uma aula lá em cima para pôr direto aqui.</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-mp="novo">+ Criar um mapa</button><button class="btn" data-mp="exemplo">Pôr o exemplo da omoplata</button></div></div>'
       : vazio ? '<div class="mvazio"><h3>O mapa “' + esc(M.nome) + '” está vazio</h3><p>Procure uma aula no campo lá em cima para pôr no mapa. Depois abra a aula e use <b>🔗 Ligar a outra bolinha</b>.</p><button class="btn primary" data-mp="exemplo">Começar com o exemplo da omoplata</button></div>' : '') +
-    '<div class="mdica">Roda do mouse: zoom (de perto viram cartões) · arraste o fundo para andar · arraste uma bolinha para mudar de lugar · clique para abrir</div>' +
+    '<div class="mdica">Roda do mouse: zoom (de perto viram cartões) · arraste o fundo para andar · arraste uma bolinha para mudar de lugar · clique para abrir · botão direito ou Delete: tirar do mapa</div>' +
     '<div id="mmodal"></div><div id="mdlg"></div></div>';
 }
 // depois de desenhar a tela: liga o canvas e os cliques (a tela é refeita a cada render)
@@ -4851,6 +4851,7 @@ function ligarMapa() {
   cv.addEventListener('pointerdown', mapaDown); cv.addEventListener('pointermove', mapaMove); cv.addEventListener('pointerup', mapaUp);
   cv.addEventListener('pointerleave', () => { if (MC.hover) { MC.hover = null; mapaPedir(); } });
   cv.addEventListener('wheel', mapaRoda, { passive: false });
+  cv.addEventListener('contextmenu', mapaMenu);
   el.addEventListener('click', mapaClique); el.addEventListener('change', mapaMuda); el.addEventListener('input', mapaDigita);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(mapaPedir);
   mapaPedir();
@@ -4869,6 +4870,8 @@ function mapaNoEm(px, py) {
   return null;
 }
 function mapaDown(ev) {
+  if (ev.button === 2) return; // botão direito abre o menu
+  mapaFecharMenu();
   const A = MC.arr; MC.cv.setPointerCapture(ev.pointerId);
   const [px, py] = mapaMundo(ev), n = mapaNoEm(px, py);
   A.sx = ev.clientX; A.sy = ev.clientY; A.moveu = false;
@@ -5024,6 +5027,10 @@ function mapaPorNaTela(id) {
 }
 function mapaClique(e) {
   const t = e.target;
+  const mx = t.closest('[data-mx]');
+  if (mx) { const id = MC.menu, k = mx.dataset.mx, n0 = MC.nmap.get(id); mapaFecharMenu(); if (!n0) return; if (k === 'abrir') { mapaSelecionar(id); return; } if (k === 'ligar') { mapaSelecionar(id); return mapaComecarLigar(id); } return mapaTirar(n0); }
+  if (MC.menu && !t.closest('#mctx')) mapaFecharMenu();
+  if (t.closest('[data-mp="desfazer"]')) return mapaDesfazer();
   const md = t.closest('[data-md]'); if (md) { if (md.dataset.md === 'fundo' && t !== md) return; return mapaCliqueDlg(md); }
   const mm = t.closest('[data-mm]'); if (mm) { if (mm.dataset.mm === 'fundo' && t !== mm) return; return mapaCliqueModal(mm); }
   const add = t.closest('[data-madd]'); if (add) { const r = document.getElementById('mres'), q = document.getElementById('mbq'); r.hidden = true; q.value = ''; return mapaPorNaTela(add.dataset.madd); }
@@ -5054,14 +5061,7 @@ function mapaClique(e) {
   if (p === 'repetir' && v) { v.currentTime = n.tr.ini; v.play().catch(() => {}); return; }
   if (p === 'player') { if (v) v.pause(); return abrirPlayer(n.x0.id, b, v ? Math.floor(v.currentTime) : (n.kind === 'trecho' ? n.tr.ini : null)); }
   if (p === 'vlc') return chamarLocal('/api/abrir', n.x0.id, n.kind === 'trecho' ? n.tr.ini : null, n.kind === 'trecho' ? n.tr.fim : null);
-  if (p === 'tirar') {
-    if (ehGeral()) {
-      const onde = (MV().onde[n.id] || []).filter((x) => x !== 'Mapa geral');
-      if (onde.length && !confirm('No Mapa geral, tirar tira de todos os mapas. Tirar “' + mapaRotulo(n.id) + '” de: ' + onde.join(', ') + '?')) return;
-      S.mapas.concat([S.mapaGeral]).forEach((m) => mapaTirarNo(m, n));
-    } else mapaTirarNo(MA(), n);
-    mapaSelecionar(null); mapaMontar(); mapaGravar(); mapaLegenda(); mapaAquecer(0.4); return toast('Saiu do mapa');
-  }
+  if (p === 'tirar') return mapaTirar(n);
   if (p === 'trecho') { MC.tr = { ini: null, fim: null, nome: '' }; mapaPainel(); const c = document.getElementById(v ? 'mtnome' : 'mtini'); if (c) c.focus(); return; }
   if (p === 'tcancelar') { MC.tr = null; return mapaPainel(); }
   if (p === 'tini' || p === 'tfim') {
@@ -5081,6 +5081,51 @@ function mapaClique(e) {
     return toast('Trecho salvo. Agora ligue ele a outra bolinha.');
   }
 }
+// 13/12 (pedido do Carlos: "deletar as bolinhas"): tira pelo painel, pela tecla Delete ou pelo botão direito; dá para desfazer
+function mapaTirar(n) {
+  if (!n) return;
+  if (ehGeral()) {
+    const onde = (MV().onde[n.id] || []).filter((x) => x !== 'Mapa geral');
+    if (onde.length > 1 && !confirm('No Mapa geral, tirar tira de todos os mapas. Tirar “' + mapaRotulo(n.id) + '” de: ' + onde.join(', ') + '?')) return;
+  }
+  const nome = mapaRotulo(n.id), antes = JSON.stringify({ mapas: S.mapas, geral: S.mapaGeral, pos: MC.nodes.map((o) => [o.id, o.x, o.y]) });
+  if (ehGeral()) S.mapas.concat([S.mapaGeral]).forEach((m) => mapaTirarNo(m, n)); else mapaTirarNo(MA(), n);
+  mapaFecharMenu(); mapaSelecionar(null); mapaMontar(); mapaGravar(); mapaLegenda(); mapaAquecer(0.2);
+  mapaAvisoDesfazer('“' + nome + '” saiu ' + (ehGeral() ? 'de todos os mapas' : 'do mapa') + '.', antes);
+}
+function mapaAvisoDesfazer(txt, antes) {
+  MC.desfazer = antes; clearTimeout(MC.desfazerT);
+  const el = MC.el; if (!el) return;
+  let b = document.getElementById('mdesfaz'); if (!b) { el.insertAdjacentHTML('beforeend', '<div class="mdesfaz" id="mdesfaz" role="status"></div>'); b = document.getElementById('mdesfaz'); }
+  b.innerHTML = '<span>' + esc(txt) + '</span><button class="btn" data-mp="desfazer">↶ Desfazer</button>'; b.hidden = false;
+  MC.desfazerT = setTimeout(() => { MC.desfazer = null; const x = document.getElementById('mdesfaz'); if (x) x.hidden = true; }, 10000);
+}
+function mapaDesfazer() {
+  if (!MC.desfazer) return;
+  const o = JSON.parse(MC.desfazer); MC.desfazer = null; clearTimeout(MC.desfazerT);
+  const agora = Date.now();
+  S.mapas = normMapas(o.mapas); S.mapas.forEach((m) => { m.mt = agora; });
+  S.mapaGeral = normMapa(o.geral); S.mapaGeral.mt = agora;
+  const p = new Map(o.pos.map((q) => [q[0], q]));
+  mapaMontar(); MC.nodes.forEach((n) => { const q = p.get(n.id); if (q) { n.x = q[1]; n.y = q[2]; } });
+  mapaGravar(); mapaLegenda(); mapaPedir();
+  const b = document.getElementById('mdesfaz'); if (b) b.hidden = true;
+  const vz = MC.el && MC.el.querySelector('.mvazio'); if (vz && MC.nodes.length) vz.remove();
+  toast('Voltou para o mapa');
+}
+// menu do botão direito numa bolinha
+function mapaMenu(ev) {
+  ev.preventDefault();
+  const [px, py] = mapaMundo(ev), n = mapaNoEm(px, py); mapaFecharMenu(); if (!n) return;
+  const r = MC.el.getBoundingClientRect();
+  MC.menu = n.id;
+  MC.el.insertAdjacentHTML('beforeend', '<div class="mctx" id="mctx" role="menu" style="left:' + Math.min(ev.clientX - r.left, r.width - 240) + 'px;top:' + Math.min(ev.clientY - r.top, r.height - 150) + 'px">' +
+    '<div class="mctxt">' + esc(mapaRotulo(n.id)) + '</div>' +
+    '<button role="menuitem" data-mx="abrir">Abrir</button><button role="menuitem" data-mx="ligar">🔗 Ligar a outra bolinha</button>' +
+    '<button role="menuitem" class="perigo" data-mx="tirar">🗑 ' + (ehGeral() ? 'Tirar de todos os mapas' : 'Tirar do mapa') + ' <kbd>Delete</kbd></button></div>');
+  const b = document.querySelector('#mctx [data-mx="abrir"]'); if (b) b.focus();
+}
+function mapaFecharMenu() { MC.menu = null; const m = document.getElementById('mctx'); if (m) m.remove(); }
 function mapaMuda(e) {
   const t = e.target, u = MC.ui;
   if (t.dataset.mmot) u.mot[t.dataset.mmot] = t.checked;
@@ -5104,7 +5149,15 @@ function mapaDigita(e) {
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target && e.target.id === 'mdnome') { e.preventDefault(); const b = document.querySelector('[data-md="ok"]'); if (b) b.click(); } });
 function palavrasBuscaMapa(s) { return semAcento(s).split(/\s+/).filter(Boolean); }
 document.addEventListener('keydown', (e) => {
+  if (tab !== 'mapa' || !MC.el || !document.getElementById('player').hidden || !document.getElementById('modal').hidden || MC.dlg || MC.modal) return;
+  const escrevendo = e.target && e.target.matches && e.target.matches('input, textarea, select, [contenteditable]');
+  if (escrevendo) return;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && (MC.menu || MC.sel)) { e.preventDefault(); return mapaTirar(MC.nmap.get(MC.menu || MC.sel)); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && MC.desfazer) { e.preventDefault(); return mapaDesfazer(); }
+});
+document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || tab !== 'mapa' || !MC.el) return;
+  if (MC.menu) { mapaFecharMenu(); return; }
   if (!document.getElementById('player').hidden || !document.getElementById('modal').hidden) return;
   if (MC.dlg) { MC.dlg = null; mapaDesenharDlg(); return; }
   if (MC.modal) { MC.modal = null; mapaDesenharModal(); return; }
