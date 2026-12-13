@@ -78,7 +78,7 @@ const LS = 'tatame2.';
 function lsGet(k, d) { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) { /* navegador sem armazenamento */ } }
 
-function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], t: 0 }; }
+function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], crg: {}, pres: {}, planos: [], colet: [], mapa: normMapa(null), t: 0 }; }
 function normCustom(c) {
   const r = { pos: {}, tec: {}, con: {}, tipo: {} };
   if (c && typeof c === 'object') ['pos', 'tec', 'con', 'tipo'].forEach((g) => {
@@ -97,7 +97,7 @@ function normDica(d, cu) {
     .filter((r) => r && typeof r.aula === 'string' && r.aula).slice(0, 10)
     .map((r) => { const a = seg(r.ts), z = seg(r.fim); return { aula: r.aula, ts: a, fim: z != null && a != null && z > a ? z : null }; });
   return {
-    id: d.id, k: KINDL[d.k] ? d.k : 'dica',
+    id: d.id, k: KINDL[d.k] ? d.k : 'dica', imp: !!d.imp || d.k === 'trecho', // imp = "📌 Trecho importante" (12/12)
     sit: String(d.sit || '').slice(0, 300), faca: String(d.faca).slice(0, 2000), pq: String(d.pq || '').slice(0, 300),
     pos: arr(d.pos, POSL, 'pos'), fase: FASES[d.fase] ? d.fase : '', con: arr(d.con, CONL, 'con'), tec: arr(d.tec, TECL, 'tec'), tipo: arr(d.tipo, TIPOL, 'tipo'), star: false, // 01/12: ele tirou a dica-estrela e a revisão do app
 
@@ -106,6 +106,7 @@ function normDica(d, cu) {
     yt: Array.isArray(d.yt) ? d.yt.filter((y) => y && typeof y.v === 'string' && /^[A-Za-z0-9_-]{11}$/.test(y.v)).slice(0, YTMAX).map((y) => ({ v: y.v, t: seg(y.t) })) : [],
     img: Array.isArray(d.img) ? d.img.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(x)).slice(0, 6) : [],
     liga: Array.isArray(d.liga) ? d.liga.filter((l) => l && typeof l.id === 'string' && l.id !== d.id).map((l) => ({ id: l.id, se: String(l.se || '').slice(0, 200) })).slice(0, 12) : [],
+    mt: typeof d.mt === 'number' && d.mt > 0 ? d.mt : 0, // hora (ms) da última mudança: entre abas, vale a versão mais nova (12/12)
     cx: Math.max(0, Math.min(5, +d.cx || 0)), prox: typeof d.prox === 'string' ? d.prox : '', criada: typeof d.criada === 'string' ? d.criada : '',
     // área "Testado no treino": tt = dia em que entrou ('' = não está lá); ttc = categorias dele (ids de S.ttcats)
     tt: /^\d{4}-\d{2}-\d{2}$/.test(d.tt || '') ? d.tt : '',
@@ -118,6 +119,24 @@ function normTtcats(v) {
   const vistos = new Set();
   return v.filter((c) => c && typeof c.id === 'string' && /^c-[a-z0-9-]{1,48}$/.test(c.id) && typeof c.nome === 'string' && c.nome.trim() && !vistos.has(c.id) && vistos.add(c.id))
     .map((c) => ({ id: c.id, nome: c.nome.trim().slice(0, 40) })).slice(0, 40);
+}
+// Presença nos treinos (pedido do Carlos, 10/12): { 'AAAA-MM-DD': minutos no tatame } (0 = fui, tempo não anotado)
+function normPres(v) {
+  const r = {};
+  if (v && typeof v === 'object') Object.keys(v).forEach((d) => { const m = Math.round(+v[d]); if (/^\d{4}-\d{2}-\d{2}$/.test(d) && m >= 0 && m <= 600) r[d] = m; });
+  return r;
+}
+// aba Cronograma: o que ele já fez de cada cronograma — { idDoCronograma: { 'semana.treino.item': 'AAAA-MM-DD' } }
+function normCrg(v) {
+  const r = {};
+  if (!v || typeof v !== 'object') return r;
+  Object.keys(v).forEach((c) => {
+    if (!/^[a-z0-9-]{3,60}$/.test(c) || !v[c] || typeof v[c] !== 'object') return;
+    const m = {};
+    Object.keys(v[c]).forEach((k) => { if (/^\d{1,2}\.\d{1,2}\.\d{1,3}$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(v[c][k])) m[k] = v[c][k]; });
+    if (Object.keys(m).length) r[c] = m;
+  });
+  return r;
 }
 function normalizar(o) {
   const e = estadoVazio();
@@ -136,6 +155,11 @@ function normalizar(o) {
   e.cron = normCron(o.cron);
   e.capas = normCapas(o.capas);
   e.ttcats = normTtcats(o.ttcats);
+  e.crg = normCrg(o.crg);
+  e.pres = normPres(o.pres);
+  e.planos = normPlanos(o.planos, e.custom);
+  e.colet = normColet(o.colet, e.custom);
+  e.mapa = normMapa(o.mapa);
   e.t = +o.t || 0;
   return e;
 }
@@ -151,7 +175,7 @@ F.tipos = tiposAtuais(Array.isArray(F.tipos) ? F.tipos : []);
 // ---------------- Sincronização com a conta (db) ----------------
 const Sync = { estado: LOCAL ? 'local-pc' : 'navegador', ref: null, enviando: false, sujo: false, timer: null };
 function setSync(e) { Sync.estado = e; if (tab === 'dados') render(); }
-function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length; }
+function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length || Object.keys(e.crg).length || Object.keys(e.pres).length || (e.planos || []).length || (e.colet || []).length || (e.mapa && e.mapa.aulas.length); }
 async function iniciarSync() {
   if (LOCAL || !window.claude || typeof window.claude.use !== 'function') return;
   try {
@@ -209,19 +233,54 @@ function trazerDeOutraAba() {
   return true;
 }
 window.addEventListener('storage', (e) => { if (e.key === LS + 'estado') trazerDeOutraAba(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) trazerDeOutraAba(); });
+// 12/12: uma aba aberta ANTES de o app ser atualizado roda o código velho e, ao salvar, apaga campos novos (a marca 📌 sumiu assim).
+// Agora a aba confere o app.js quando volta a ficar visível: se mudou, recarrega sozinha (ou avisa, se houver algo aberto para escrever).
+let APP_ASS = '', APP_VELHA = false, APP_CONF = 0;
+async function assinaturaApp() {
+  try {
+    if (LOCAL) { const t = await (await fetch('app.js', { cache: 'no-store' })).text(); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return t.length + ':' + (h >>> 0); }
+    if (!/^https?:$/.test(location.protocol) || window.claude) return '';
+    const r = await fetch('app.js', { method: 'HEAD', cache: 'no-store' });
+    return r.ok ? r.headers.get('etag') || r.headers.get('last-modified') || '' : '';
+  } catch (e) { return ''; }
+}
+function recarregarSePuder() {
+  if (DI || ED || PL || MC.tr || MC.modal) { // tem algo aberto: não recarrega no meio, só avisa
+    if (!document.getElementById('appvelha')) document.body.insertAdjacentHTML('beforeend', '<div id="appvelha" class="appvelha" role="alert">O Tatame foi atualizado. Salve o que está escrevendo e toque em <button class="btn primary" id="appreload">Recarregar</button></div>');
+    return;
+  }
+  location.reload();
+}
+async function conferirVersaoApp() {
+  if (APP_VELHA) return recarregarSePuder();
+  if (!APP_ASS || Date.now() - APP_CONF < 4000) return;
+  APP_CONF = Date.now();
+  const a = await assinaturaApp();
+  if (a && a !== APP_ASS) { APP_VELHA = true; recarregarSePuder(); }
+}
+assinaturaApp().then((a) => { APP_ASS = a; });
+window.addEventListener('focus', conferirVersaoApp);
+document.addEventListener('click', (e) => { if (e.target.id === 'appreload') location.reload(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { trazerDeOutraAba(); conferirVersaoApp(); } });
 window.addEventListener('focus', () => { trazerDeOutraAba(); });
 // junta o que outra aba salvou (fora) com o desta aba (meu): nada que existe em um dos dois se perde; no conflito vale o desta aba
 function juntarEstados(fora, meu) {
   const r = Object.assign({}, meu);
   const ids = new Set(meu.dicas.map((d) => d.id));
-  r.dicas = meu.dicas.concat(fora.dicas.filter((d) => !ids.has(d.id)));
-  ['prog', 'fav', 'curr', 'ov', 'cf', 'capas'].forEach((k) => { r[k] = Object.assign({}, fora[k], meu[k]); });
+  const deFora = new Map(fora.dicas.map((d) => [d.id, d]));
+  r.dicas = meu.dicas.map((d) => { const f = deFora.get(d.id); return f && (f.mt || 0) > (d.mt || 0) ? f : d; }).concat(fora.dicas.filter((d) => !ids.has(d.id)));
+  ['prog', 'fav', 'curr', 'ov', 'cf', 'capas', 'pres'].forEach((k) => { r[k] = Object.assign({}, fora[k], meu[k]); });
   r.queue = [...new Set(meu.queue.concat(fora.queue))];
+  const plFora = new Map(fora.planos.map((p) => [p.id, p])), plMeus = new Set(meu.planos.map((p) => p.id));
+  r.planos = meu.planos.map((p) => { const f = plFora.get(p.id); return f && (f.mt || 0) > (p.mt || 0) ? f : p; }).concat(fora.planos.filter((p) => !plMeus.has(p.id)));
+  const coFora = new Map(fora.colet.map((p) => [p.id, p])), coMeus = new Set(meu.colet.map((p) => p.id));
+  r.colet = meu.colet.map((p) => { const f = coFora.get(p.id); return f && (f.mt || 0) > (p.mt || 0) ? f : p; }).concat(fora.colet.filter((p) => !coMeus.has(p.id)));
   r.imp = [...new Set(meu.imp.concat(fora.imp))];
+  r.mapa = (fora.mapa.mt || 0) > (meu.mapa.mt || 0) ? fora.mapa : meu.mapa;
   r.custom = {}; ['pos', 'tec', 'con', 'tipo'].forEach((g) => { r.custom[g] = Object.assign({}, fora.custom[g], meu.custom[g]); });
   const cids = new Set(meu.ttcats.map((c) => c.id));
   r.ttcats = meu.ttcats.concat(fora.ttcats.filter((c) => !cids.has(c.id)));
+  r.crg = Object.assign({}, fora.crg); Object.keys(meu.crg).forEach((c) => { r.crg[c] = Object.assign({}, fora.crg[c], meu.crg[c]); });
   if (fora.cron.hist.length > meu.cron.hist.length) r.cron = Object.assign({}, meu.cron, { hist: fora.cron.hist });
   return r;
 }
@@ -403,7 +462,7 @@ function miniatura(x, visto) {
     : '<span class="thumb" aria-hidden="true">' + img + sob + '</span>';
 }
 function card(x, extra) {
-  const visto = S.prog[x.id], naFila = S.queue.indexOf(x.id) >= 0, pt = principalTipo(x);
+  const visto = S.prog[x.id], naFila = emAlgumPlano(x.id), pt = principalTipo(x);
   const tags = [belt(x.f), '<span class="tag">' + NIVEIS[x.n] + '</span>', '<span class="tag">' + TIPOL[pt] + (x.tipo.length > 1 ? ' +' + (x.tipo.length - 1) : '') + '</span>'];
   tags.push('<span class="tag mod ' + x.mod + '">' + MODL[x.mod] + '</span>');
   x.con.forEach((k) => tags.push('<span class="tag con">' + CONL[k] + '</span>'));
@@ -425,7 +484,7 @@ function card(x, extra) {
     '<details class="arq"><summary>Arquivo</summary><span class="path">' + esc(x.path) + '</span>' + inicio + p2 + botoesArquivo(x) + '</details></div>' +
     '<div class="acts">' +
       '<button class="ck" data-a="ck" aria-pressed="' + !!visto + '">' + (visto ? '✓ Vista' : 'Assisti') + '</button>' +
-      '<button class="q" data-a="q" aria-pressed="' + naFila + '">' + (naFila ? 'Na semana' : '+ Semana') + '</button>' +
+      '<button class="q" data-a="q" aria-pressed="' + naFila + '">' + (naFila ? 'No plano' : '+ Plano') + '</button>' +
       '<button data-a="ed">Editar</button>' +
       '<button data-a="dica">+ Dica</button>' +
     '</div>' + (extra || '') + '</article>';
@@ -435,7 +494,7 @@ function linhaEquiv(x) {
   if (!y) return '<div class="extra note">Nenhuma aula NO GI com a mesma posição e o mesmo tipo na biblioteca.</div>';
   return '<div class="extra"><span class="note">' + (y.mod === 'n' ? 'Equivalente NO GI' : 'Alternativa sem kimono (vale nas duas)') + ':</span> ' +
     '<span class="eqt">' + esc(y.t) + '</span> <span class="note">· ' + esc(y.c) + (dur(y) ? ' · ' + dur(y) : '') + '</span> ' +
-    '<button class="btn quiet" data-a="qeq" data-eq="' + esc(y.id) + '">' + (S.queue.indexOf(y.id) >= 0 ? 'na semana' : '+ Semana') + '</button></div>';
+    '<button class="btn quiet" data-a="qeq" data-eq="' + esc(y.id) + '">' + (emAlgumPlano(y.id) ? 'no plano' : '+ Plano') + '</button></div>';
 }
 
 // ---------------- Telas ----------------
@@ -523,7 +582,7 @@ function blocosEtapa(a, extra, limitar, pk) {
     h += '<section class="kcol" aria-label="' + n + '. ' + ETAPAS[i][0] + '"><header class="khead"><h3><span class="kn">' + n + '</span>' + ETAPAS[i][0] + '</h3>' +
       '<div class="kmeta">' + xs.length + ' aulas · ' + horas(tot) + ' · ' + vistas + ' vistas</div>' +
       '<div class="kbar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
-      (limitar ? '<button class="btn quiet" data-addetapa="' + i + '|' + esc(pk) + '">+ Semana (' + xs.length + ')</button>' : '') + '</header>' +
+      (limitar ? '<button class="btn quiet" data-addetapa="' + i + '|' + esc(pk) + '">+ Plano (' + xs.length + ')</button>' : '') + '</header>' +
       '<div class="list">' + xs.slice(0, lim).map((x) => (extra ? extra(x) : card(x))).join('') + '</div>' +
       (xs.length > lim ? '<button class="btn kmais" data-maiset="' + i + '|' + esc(pk) + '">Mostrar mais ' + (xs.length - lim) + '</button>' : '') + '</section>';
   });
@@ -533,7 +592,7 @@ function vEtapas() {
   const a = ordenarPorEtapa(filtrar(false));
   const tot = a.reduce((s2, x) => s2 + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
   let h = '<div class="sum"><div><b>' + a.length + ' aulas</b> <span class="note">' + horas(tot) + ' de vídeo · ' + vistas + ' vistas</span></div>' +
-    (a.length ? '<button class="btn primary" id="addall">Adicionar à semana nesta ordem' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
+    (a.length ? '<button class="btn primary" id="addall">Adicionar ao plano nesta ordem' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
   if (!a.length) return h + '<div class="empty">Nenhuma aula com esses filtros.</div>';
   h += '<p class="note">Ordem para aprender a posição: fundamentos e conceitos, raspagem, defesa, passagem e depois o resto. Dentro de cada etapa: da faixa mais baixa para a mais alta, as mais curtas primeiro.' +
     (F.pos === 'todas' ? ' Escolha uma posição acima para estudar só ela.' : '') + '</p>';
@@ -575,7 +634,7 @@ function blocosPosEtapa(a, extra, limitar, ctx, soPos) {
     return '<details class="pgrupo" data-pgk="' + esc(k) + '"' + (aberta ? ' open' : '') + '><summary><h3>' + esc(POSL[p] || p) + '</h3>' +
       '<span class="kmeta">' + xs.length + ' aulas · ' + horas(tot) + ' · ' + vistas + ' vistas</span>' +
       '<span class="kbar" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' + resumoEtapas(xs) + '</summary>' +
-      (limitar ? '<button class="btn quiet" data-addpos="' + esc(p) + '">+ Semana: toda a posição nesta ordem (' + xs.length + ')</button>' : '') +
+      (limitar ? '<button class="btn quiet" data-addpos="' + esc(p) + '">+ Plano: toda a posição nesta ordem (' + xs.length + ')</button>' : '') +
       blocosEtapa(ordenarPorEtapa(xs), extra, limitar, p) + '</details>';
   }).join('');
 }
@@ -583,7 +642,7 @@ function vPosEtapas() {
   const a = filtrar(false);
   const tot = a.reduce((s2, x) => s2 + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
   let h = '<div class="sum"><div><b>' + a.length + ' aulas</b> <span class="note">' + horas(tot) + ' de vídeo · ' + vistas + ' vistas</span></div>' +
-    (a.length ? '<button class="btn primary" id="addall">Adicionar à semana nesta ordem' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
+    (a.length ? '<button class="btn primary" id="addall">Adicionar ao plano nesta ordem' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
   if (!a.length) return h + '<div class="empty">Nenhuma aula com esses filtros.</div>';
   h += '<p class="note">Cada posição em um bloco; dentro dela, as etapas: fundamentos e conceitos, raspagem, defesa, passagem e depois o resto. Toque no nome da posição para abrir ou fechar.' +
     (F.pos === 'todas' ? ' Aula de mais de uma posição aparece em cada uma.' : '') + '</p>';
@@ -627,7 +686,7 @@ function vLista() {
   const a = ordenar(filtrar(false));
   const tot = a.reduce((s, x) => s + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
   let h = '<div class="sum"><div><b>' + a.length + ' aulas</b> <span class="note">' + horas(tot) + ' de vídeo · ' + vistas + ' vistas</span></div>' +
-    (a.length ? '<button class="btn primary" id="addall">Adicionar à semana' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
+    (a.length ? '<button class="btn primary" id="addall">Adicionar ao plano' + (a.length > LIM_SEMANA ? ' (as ' + LIM_SEMANA + ' primeiras)' : '') + '</button>' : '') + '</div>';
   if (!a.length) return h + '<div class="empty">Nenhuma aula com esses filtros. Tente ligar "Incluir outras faixas" ou limpar a busca.</div>';
   h += '<p class="note">Ordem de estudo: da faixa mais baixa para a mais alta; dentro de cada faixa, conceito, técnica e drill; as mais curtas primeiro.</p>';
   h += '<div class="list">' + a.slice(0, F.lim).map((x) => card(x)).join('') + '</div>';
@@ -659,13 +718,26 @@ function vMesmoJogo() {
   return h;
 }
 let semOrdem = lsGet('semOrdem', 'fila');
-function vSemana() {
-  const a = S.queue.map((id) => BYID.get(id)).filter(Boolean);
+// Módulos com partes (abas no topo): Semana = fila de aulas + feedback do professor; Treinos = registros + dicas
+function abasModulo(tit, abas, at) {
+  return '<h2 class="h">' + tit + '</h2><div class="semabas" role="navigation" aria-label="Partes de ' + tit + '">' +
+    abas.map(([t, nome, n]) => '<a href="#' + t + '"' + (t === at ? ' aria-current="page"' : '') + '>' + nome + (n ? ' <small>' + n + '</small>' : '') + '</a>').join('') + '</div>';
+}
+function abasSemana(at) { return abasModulo('Plano de estudo', [['planos', 'Meus planos', S.planos.length], ['coletaneas', '📚 Coletâneas', S.colet.length], ['dicas', 'Dicas', S.dicas.length], ['importantes', '📌 Dicas importantes', S.dicas.filter((d) => d.imp).length], ['semana', 'Fila de aulas', S.queue.length], ['cronograma', 'Feedback do professor']], at); }
+function abasTreino() { return '<h2 class="h">Treinos</h2>'; } // 12/12: Dicas e Dicas importantes foram para o Plano de estudo
+function abasPainel(at) { return abasModulo('Painel', [['painel', 'Onde você estudou'], ['vistas', 'Aulas vistas', Object.keys(S.prog).filter((id) => BYID.has(id)).length]], at); }
+function vSemana() { return abasSemana('semana') + corpoDaLista(S.queue, ''); }
+// lista que está aberta: a Fila de aulas ou um plano com nome (12/12)
+function pidAberto() { return tab === 'plano' && planoPorId(PLA) ? PLA : ''; }
+function listaAberta() { return listaDoPlano(pidAberto()); }
+function corpoDaLista(ids, pid) {
+  const a = ids.map((id) => BYID.get(id)).filter(Boolean);
   const tot = a.reduce((s, x) => s + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
-  let h = '<h2 class="h">Plano da semana</h2><div class="row" style="margin:6px 0 4px"><div class="seg" role="group" aria-label="Ordem da semana">' + [['fila', 'Na ordem em que entraram'], ['etapas', 'Por etapa'], ['posetapa', 'Por posição e etapa']].map(([k, t]) => '<button data-semord="' + k + '" aria-pressed="' + (semOrdem === k) + '">' + t + '</button>').join('') + '</div></div>' +
+  let h = '<div class="row" style="margin:6px 0 4px"><div class="seg" role="group" aria-label="Ordem da fila">' + [['fila', 'Na ordem em que entraram'], ['etapas', 'Por etapa'], ['posetapa', 'Por posição e etapa']].map(([k, t]) => '<button data-semord="' + k + '" aria-pressed="' + (semOrdem === k) + '">' + t + '</button>').join('') + '</div></div>' +
     '<p class="note">' + (semOrdem === 'etapas' ? 'Fundamentos e conceitos, raspagem, defesa, passagem e depois o resto.' : semOrdem === 'posetapa' ? 'Cada posição em um bloco e, dentro dela, as etapas. Aula de mais de uma posição aparece em cada uma.' : 'As aulas que você separou no Foco, na ordem em que entraram.') + '</p>';
-  h += '<div class="tiles"><div class="tile"><b>' + a.length + '</b><span>aulas na fila</span></div><div class="tile"><b>' + vistas + '</b><span>já vistas</span></div><div class="tile"><b>' + horas(tot) + '</b><span>tempo total</span></div></div>';
-  if (!a.length) return h + '<div class="empty">A fila está vazia. No Foco, escolha uma posição e toque em "+ Semana" ou "Adicionar à semana".</div>';
+  h += '<div class="tiles"><div class="tile"><b>' + a.length + '</b><span>' + (pid ? 'aulas no plano' : 'aulas na fila') + '</span></div><div class="tile"><b>' + vistas + '</b><span>já vistas</span></div><div class="tile"><b>' + horas(tot) + '</b><span>tempo total</span></div></div>';
+  if (!a.length && pid) return h + '<div class="empty">Este plano ainda não tem aulas. Em qualquer aula, toque em <b>+ Plano</b> e escolha este plano.</div>';
+  if (!a.length) return h + '<div class="empty">A fila está vazia. No Foco, escolha uma posição e toque em "+ Plano" ou "Adicionar ao plano".<br>Ou, em <a href="#cronograma">Feedback do professor</a>, escreva o que o professor pediu e escolha os vídeos.</div>';
   // gráfico resumido da fila: vistas / na fila, por jogo e por fase
   const jw = {}, fw = {}, tw = {};
   a.forEach((x) => {
@@ -679,16 +751,17 @@ function vSemana() {
     '<div><div class="label">Por tipo de objetivo</div>' + barras(tw, TIPOL, '', Object.keys(TIPOL)) + '</div></div>';
   const kimNoGi = F.mod === 'nogi' ? a.filter((x) => x.mod === 'k') : [];
   if (kimNoGi.length) h += '<div class="alerts"><div class="alert"><strong>Filtro NO GI ligado:</strong> ' + kimNoGi.length + (kimNoGi.length === 1 ? ' aula da fila depende' : ' aulas da fila dependem') + ' de kimono. Cada uma mostra uma alternativa sem kimono.</div></div>';
-  h += '<div class="row" style="margin-bottom:10px"><button class="btn" id="clrdone"' + (vistas ? '' : ' disabled') + '>Tirar as vistas (' + vistas + ')</button><button class="btn danger" id="clrall">Limpar a fila</button></div>';
+  h += '<div class="row" style="margin-bottom:10px"><button class="btn" id="clrdone"' + (vistas ? '' : ' disabled') + '>Tirar as vistas (' + vistas + ')</button><button class="btn danger" id="clrall">' + (pid ? 'Esvaziar o plano' : 'Limpar a fila') + '</button></div>';
   const cartaoSemana = (x) => {
-    if (F.mod !== 'nogi' || x.mod !== 'k') return card(x);
+    const tira = pid ? '<div class="row" style="margin-top:6px"><button class="btn quiet" data-tirapl="' + esc(x.id) + '">Tirar deste plano</button></div>' : '';
+    if (F.mod !== 'nogi' || x.mod !== 'k') return card(x, tira || undefined);
     const y = equiv(x);
     const av = '<div class="aviso"><strong>Depende de lapela ou pegada no kimono.</strong> ' +
       (y ? 'Alternativa: <b>' + esc(y.t) + '</b> <span class="note">· ' + esc(y.c) + '</span> <button class="btn quiet" data-a="troca" data-eq="' + esc(y.id) + '">Trocar por esta</button>'
          : 'Não achei uma aula NO GI com a mesma posição e o mesmo tipo.') + '</div>';
-    return card(x, av);
+    return card(x, av + tira);
   };
-  h += semOrdem === 'etapas' ? blocosEtapa(ordenarPorEtapa(a), cartaoSemana, false) : semOrdem === 'posetapa' ? blocosPosEtapa(a, cartaoSemana, false, 'semana') : '<div class="list">' + a.map(cartaoSemana).join('') + '</div>';
+  h += semOrdem === 'etapas' ? blocosEtapa(ordenarPorEtapa(a), cartaoSemana, false) : semOrdem === 'posetapa' ? blocosPosEtapa(a, cartaoSemana, false, pid ? 'plano' : 'semana') : '<div class="list">' + a.map(cartaoSemana).join('') + '</div>';
   return h;
 }
 // ---------------- Cursos ----------------
@@ -750,7 +823,7 @@ function vCurso(nome) {
     '<div class="pg">' + barraProgresso(c.d, c.aulas.length) + '</div>' + botoesCapa(nome) +
     '<div class="row" style="gap:8px 12px"><span class="note">' + c.aulas.length + ' aulas · ' + horas(c.min) + ' de vídeo</span>' +
     '<label class="opt">Faixa do curso <select id="curfx">' + Object.keys(FAIXAS).map((f) => '<option value="' + f + '"' + (c.f === f ? ' selected' : '') + '>' + FAIXAS[f] + '</option>').join('') + '</select></label></div>' +
-    '<div class="row" style="margin-top:10px;gap:8px">' + (naoVistas ? '<button class="btn primary" id="curadd">Adicionar à semana as ' + naoVistas + ' não vistas</button>' : '<span class="note">Todas as aulas já estão vistas ou na semana.</span>') +
+    '<div class="row" style="margin-top:10px;gap:8px">' + (naoVistas ? '<button class="btn primary" id="curadd">Adicionar ao plano as ' + naoVistas + ' não vistas</button>' : '<span class="note">Todas as aulas já estão vistas ou no plano.</span>') +
     '<label class="opt"><input type="checkbox" id="fhide"' + (F.hide ? ' checked' : '') + '> Esconder assistidas</label></div>' +
     (pend.length ? '<div class="alert" style="margin-top:10px"><strong>Pendências no índice:</strong> ' + pend.map((p) => esc((p.m && p.m !== '-' ? p.m + ': ' : '') + p.a)).join('; ') + '</div>' : '') + '</div>';
   // módulos na ordem da pasta
@@ -780,11 +853,11 @@ function rotuloDia(d) {
 function vVistas() {
   const a = L.filter((x) => S.prog[x.id]).sort((p, q) => (S.prog[q.id] > S.prog[p.id] ? 1 : S.prog[q.id] < S.prog[p.id] ? -1 : 0));
   const mins = a.reduce((s, x) => s + (x.min || 0), 0), sete = a.filter((x) => diasDesde(S.prog[x.id]) < 7).length;
-  let h = '<h2 class="h">Aulas que você assistiu</h2><p class="note">Tudo o que você marcou com <b>Assisti</b>, do dia mais recente para o mais antigo. Para desmarcar, toque em <b>✓ Vista</b>.</p>';
+  let h = abasPainel('vistas') + '<p class="note">Tudo o que você marcou com <b>Assisti</b>, do dia mais recente para o mais antigo. Para desmarcar, toque em <b>✓ Vista</b>.</p>';
   const nf = nFav();
   h += '<div class="decorar"><div><b>★ Favoritas</b><p class="note">' + (nf ? nf + (nf > 1 ? ' aulas favoritas' : ' aula favorita') + '. Veja no Foco, com todos os filtros (posição, fase, tipo...).' : 'Toque em ☆ Favoritar numa aula para guardar aqui. Depois, filtre no Foco.') + '</p></div>' + (nf ? '<button class="btn primary" id="verfav">Ver favoritas</button>' : '') + '</div>';
   h += '<div class="tiles"><div class="tile"><b>' + a.length + '</b><span>aulas vistas</span></div><div class="tile"><b>' + horas(mins) + '</b><span>tempo estudado</span></div><div class="tile"><b>' + sete + '</b><span>nos últimos 7 dias</span></div></div>';
-  if (!a.length) return h + '<div class="empty">Nenhuma aula marcada ainda. No Foco ou na Semana, toque em "Assisti" depois de ver uma aula.</div>';
+  if (!a.length) return h + '<div class="empty">Nenhuma aula marcada ainda. No Foco ou no Plano de estudo, toque em "Assisti" depois de ver uma aula.</div>';
   const dias = new Map();
   a.forEach((x) => { const d = S.prog[x.id]; if (!dias.has(d)) dias.set(d, []); dias.get(d).push(x); });
   let mostradas = 0;
@@ -818,9 +891,8 @@ function vPainel() {
   const vistas = L.filter((x) => S.prog[x.id]);
   const mins = vistas.reduce((s, x) => s + (x.min || 0), 0);
   const sete = vistas.filter((x) => diasDesde(S.prog[x.id]) < 7).length;
-  let h = '<h2 class="h">Onde você estudou</h2>';
-  h += '<div class="tiles"><div class="tile"><b>' + vistas.length + '</b><span>de ' + L.length + ' aulas vistas</span></div><div class="tile"><b>' + horas(mins) + '</b><span>tempo estudado</span></div><div class="tile"><b>' + sete + '</b><span>aulas nos últimos 7 dias</span></div></div>' +
-    (vistas.length ? '<p class="note"><a href="#vistas">Ver a lista das aulas vistas, dia a dia</a></p>' : '');
+  let h = abasPainel('painel');
+  h += '<div class="tiles"><div class="tile"><b>' + vistas.length + '</b><span>de ' + L.length + ' aulas vistas</span></div><div class="tile"><b>' + horas(mins) + '</b><span>tempo estudado</span></div><div class="tile"><b>' + sete + '</b><span>aulas nos últimos 7 dias</span></div></div>';
   const pm = {}, tm = {}, ult = {};
   L.forEach((x) => {
     const v = S.prog[x.id];
@@ -1176,7 +1248,10 @@ const PACOTES = [{
     ]
   },
   // 01/12: o que uma aba antiga apagou às 22:35 (ver salvar(): agora as abas não se sobrescrevem)
-  {"id":"recupera-2026-12-01","aviso":"registro(s) recuperado(s): a dica de defesa de armlock que tinha sumido","dicas":[{"id":"dmx5fpxvhqudz","tt":"2026-12-01","k":"tecnica","sit":"Defesa de armlock na guarda fechada passando a guarda","faca":"Defesa de arm lock na guarda fechada passando a guarda. \n\n*Primeiro princípio*:\nele quer esticar meu braço, certo? Então esse braço sempre vai vir na dobra do bíceps \n\n*Segundo princípio*\n\nquando ele passa a perna, ele vai forçar pra trás. Se eu ficar ajoelhado, a chance de eu cair é muito grande, tá? Então vou fazer em único movimento, tá? Essa dobra do braço aqui e a perna, elas têm que subir simultaneamente na hora que ele passa a perna. \n\nTerceiro \nAgora um detalhe muito importante é o polegar dentro da gola, certo?  Vou começar a pôr toda a pressão, todo o meu peso no pescoço.\n\ntranco pra remover braço pego","pq":"","pos":["guarda-fechada"],"fase":"defesa","con":[],"tec":["armlock"],"tipo":["passagem","defesa"],"star":false,"refs":[{"aula":"ppl4ICzss","ts":10,"fim":108}],"orig":"","data":"","prof":"","sei":false,"yt":[],"img":[],"liga":[],"cx":0,"prox":"","criada":"2026-12-01"}],"prog":{"ppl4ICzss":"2026-12-01","puc2PmC36":"2026-12-01"},"fav":{"yHiFE0b3s":"2026-12-01"},"curr":{"df-armlock":"a"}}];
+  {"id":"recupera-2026-12-12-imp","aviso":"dica voltou a ser 📌 Trecho importante (uma aba antiga tinha apagado a marca)","dicas":[],"importantes":["dmxktieru8m0y"]},
+  {"id":"recupera-2026-12-01","aviso":"registro(s) recuperado(s): a dica de defesa de armlock que tinha sumido","dicas":[{"id":"dmx5fpxvhqudz","tt":"2026-12-01","k":"tecnica","sit":"Defesa de armlock na guarda fechada passando a guarda","faca":"Defesa de arm lock na guarda fechada passando a guarda. \n\n*Primeiro princípio*:\nele quer esticar meu braço, certo? Então esse braço sempre vai vir na dobra do bíceps \n\n*Segundo princípio*\n\nquando ele passa a perna, ele vai forçar pra trás. Se eu ficar ajoelhado, a chance de eu cair é muito grande, tá? Então vou fazer em único movimento, tá? Essa dobra do braço aqui e a perna, elas têm que subir simultaneamente na hora que ele passa a perna. \n\nTerceiro \nAgora um detalhe muito importante é o polegar dentro da gola, certo?  Vou começar a pôr toda a pressão, todo o meu peso no pescoço.\n\ntranco pra remover braço pego","pq":"","pos":["guarda-fechada"],"fase":"defesa","con":[],"tec":["armlock"],"tipo":["passagem","defesa"],"star":false,"refs":[{"aula":"ppl4ICzss","ts":10,"fim":108}],"orig":"","data":"","prof":"","sei":false,"yt":[],"img":[],"liga":[],"cx":0,"prox":"","criada":"2026-12-01"}],"prog":{"ppl4ICzss":"2026-12-01","puc2PmC36":"2026-12-01"},"fav":{"yHiFE0b3s":"2026-12-01"},"curr":{"df-armlock":"a"}},
+  // 11/12: histórico de check-ins da academia (26 treinos de Jiu-Jitsu, 12/09 a 09/12). O tempo de cada um ele anota no calendário.
+  {"id":"checkins-academia-2026-12-11","aviso":"treinos do check-in da academia entraram no calendário","dicas":[],"pres":{"2026-12-09":0,"2026-12-02":0,"2026-11-27":0,"2026-11-25":0,"2026-11-18":0,"2026-11-16":0,"2026-11-14":0,"2026-11-10":0,"2026-11-07":0,"2026-11-02":0,"2026-10-30":0,"2026-10-28":0,"2026-10-23":0,"2026-10-21":0,"2026-10-19":0,"2026-10-16":0,"2026-10-09":0,"2026-10-07":0,"2026-10-06":0,"2026-10-02":0,"2026-09-30":0,"2026-09-25":0,"2026-09-23":0,"2026-09-16":0,"2026-09-14":0,"2026-09-12":0}}];
 function aplicarPacotes() {
   let n = 0, aviso = '';
   PACOTES.forEach((p) => {
@@ -1190,6 +1265,8 @@ function aplicarPacotes() {
     if (p.prog) Object.keys(p.prog).forEach((k) => { if (!S.prog[k]) S.prog[k] = p.prog[k]; });
     if (p.fav) Object.keys(p.fav).forEach((k) => { if (!S.fav[k]) S.fav[k] = p.fav[k]; });
     if (p.curr) Object.keys(p.curr).forEach((k) => { if (!S.curr[k]) S.curr[k] = p.curr[k]; });
+    if (p.importantes) p.importantes.forEach((id) => { const d = dicaPorId(id); if (d && !d.imp) { d.imp = true; d.mt = Date.now(); n++; } });
+    if (p.pres) Object.keys(p.pres).forEach((k) => { if (!(k in S.pres)) { S.pres[k] = p.pres[k]; n++; } });
     S.imp.push(p.id); aviso = p.aviso;
   });
   if (aviso) { salvar(); if (n) setTimeout(() => toast(n + ' ' + aviso), 600); }
@@ -1242,6 +1319,7 @@ function tagsDica(d) {
   if (d.tt && tab !== 'testado') t.push('<a class="tag" href="#testado">🥋 Testado no treino</a>');
   if (d.orig === 'treino') t.push('<span class="tag treino">Treino' + (d.data ? ' ' + dataBR(d.data).slice(0, 5) : '') + (d.prof ? ' · ' + esc(d.prof) : '') + '</span>');
   if (d.k !== 'dica') t.push('<span class="tag kind">' + KINDL[d.k] + '</span>');
+  if (d.imp) t.push('<span class="tag kind">📌 Trecho importante</span>');
   d.tipo.forEach((k) => t.push('<span class="tag">' + esc(rotulo('tipo', k)) + '</span>'));
   d.pos.forEach((p) => t.push('<span class="tag">' + esc(rotulo('pos', p)) + '</span>'));
   if (d.fase) t.push('<span class="tag">' + FASES[d.fase] + '</span>');
@@ -1357,23 +1435,95 @@ function itemDica(d) {
     imagens(d) + '<div class="tags">' + tagsDica(d) + '</div>' + linkAula(d) + linksYoutube(d) +
     (!d.yt.length || (!d.refs.length && d.orig !== 'treino') ? '<p class="falta">Falta ' + (!d.refs.length && d.orig !== 'treino' && !d.yt.length ? 'ligar a aula e o link do YouTube' : !d.yt.length ? 'o link do YouTube' : 'ligar a aula') + ' · <button class="lk" data-da="ed">completar</button></p>' : '') + ligacoes(d) +
     '<div class="dacts"><button class="btn quiet" data-da="ed">Editar</button><button class="btn quiet" data-da="prox">+ Próximo passo</button>' +
-    '<button class="btn quiet sei" data-da="sei" aria-pressed="' + d.sei + '">' + (d.sei ? '✓ Sei fazer' : 'Sei fazer?') + '</button></div>' +
+    '<button class="btn quiet sei" data-da="sei" aria-pressed="' + d.sei + '">' + (d.sei ? '✓ Sei fazer' : 'Sei fazer?') + '</button>' + botaoColet(d) + '</div>' +
     '</div></article>';
 }
 function ultimoProf() { const t = S.dicas.filter((o) => o.orig === 'treino' && o.prof).sort((a, b) => (a.data < b.data ? 1 : -1)); return t.length ? t[0].prof : ''; }
 function segundaDe(dia) { const d = new Date(dia + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toLocaleDateString('sv-SE'); }
 function maisDias(dia, n) { const d = new Date(dia + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv-SE'); }
+// ---- Presença: marcar "fui" e o tempo de treino em cada dia da semana ----
+let presSem = 0; // 0 = esta semana, -1 = a anterior...
+const PRES_MIN = [30, 45, 60, 75, 90, 105, 120, 150, 180, 240];
+const DIAS_SEM = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+function minTxt(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : ''); }
+function ultimoTempo() { const ds = Object.keys(S.pres).filter((d) => S.pres[d] > 0).sort(); return ds.length ? S.pres[ds[ds.length - 1]] : 60; }
+function somaPres(dias) { const f = dias.filter((d) => d in S.pres); return { n: f.length, min: f.reduce((s, d) => s + S.pres[d], 0) }; }
+function resumoPres(r) { return r.n + (r.n === 1 ? ' treino' : ' treinos') + (r.min ? ' · ' + minTxt(r.min) : ''); }
+let presVista = lsGet('presVista', 'mes'), presMes = 0, presSel = ''; // calendário: 'semana' ou 'mes'
+function opsTempo(m) { return '<option value="0"' + (m ? '' : ' selected') + '>Tempo?</option>' + (PRES_MIN.indexOf(m) < 0 && m ? PRES_MIN.concat(m).sort((a, b) => a - b) : PRES_MIN).map((v) => '<option value="' + v + '"' + (v === m ? ' selected' : '') + '>' + minTxt(v) + '</option>').join(''); }
+function mesDe(off) { const d = new Date(hoje().slice(0, 7) + '-01T12:00:00'); d.setMonth(d.getMonth() + off); return d.toLocaleDateString('sv-SE'); }
+function nomeMes(d1, ano) { return new Date(d1 + 'T12:00:00').toLocaleDateString('pt-BR', ano ? { month: 'long', year: 'numeric' } : { month: 'long' }).replace(/^./, (c) => c.toUpperCase()); }
+function diasDoMes(d1) { const ym = d1.slice(0, 7); return Object.keys(S.pres).filter((d) => d.slice(0, 7) === ym); }
+// gráfico "Treinos por mês" do ano (pedido do Carlos, 11/12); tocar numa barra abre o mês no calendário
+const MESES_C = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+function graficoMeses(ano, mesAberto) {
+  const n = Array(12).fill(0), mn = Array(12).fill(0), hm = hoje().slice(0, 7);
+  Object.keys(S.pres).forEach((d) => { if (d.slice(0, 4) === ano) { const i = +d.slice(5, 7) - 1; n[i]++; mn[i] += S.pres[d]; } });
+  const max = Math.max(1, ...n), anos = Object.keys(S.pres).map((d) => d.slice(0, 4)).concat(hm.slice(0, 4));
+  return '<div class="pgraf"><div class="label">Treinos por mês · ' + ano + '</div><div class="pbars">' + n.map((k, i) => {
+    const ym = ano + '-' + String(i + 1).padStart(2, '0'), desc = MESES_C[i] + ': ' + (k ? resumoPres({ n: k, min: mn[i] }) : 'nenhum treino');
+    return '<button class="pbar' + (ym === mesAberto ? ' at' : '') + '" data-presir="' + ym + '"' + (ym > hm ? ' disabled' : '') + ' title="' + desc + '" aria-label="' + desc + '">' +
+      '<b>' + (k || '') + '</b><i style="height:' + (k ? Math.max(6, Math.round(k / max * 96)) : 0) + 'px"></i><span>' + MESES_C[i] + '</span></button>';
+  }).join('') + '</div></div>';
+}
+function cartaoPresenca(nReg) {
+  const hj = hoje(), mes = presVista === 'mes';
+  let h = '<section class="pres" aria-label="Treinos"><div class="presh">';
+  if (mes) {
+    const d1 = mesDe(presMes), r = somaPres(diasDoMes(d1));
+    h += '<div><b>Treinos de ' + nomeMes(d1, true).toLowerCase() + '</b><p class="note">' + (r.n ? '<b>' + resumoPres(r) + '</b> no tatame' : 'Toque no dia em que você foi treinar.') + '</p></div>';
+  } else {
+    const seg = maisDias(segundaDe(hj), presSem * 7), r = somaPres(DIAS_SEM.map((_, i) => maisDias(seg, i)));
+    h += '<div><b>' + (presSem === 0 ? 'Treinos desta semana' : 'Semana de ' + dataBR(seg).slice(0, 5) + ' a ' + dataBR(maisDias(seg, 6)).slice(0, 5)) + '</b><p class="note">' + (r.n ? '<b>' + resumoPres(r) + '</b> no tatame' : 'Marque os dias em que foi treinar e quanto tempo ficou.') + '</p></div>';
+  }
+  const off = mes ? presMes : presSem, at = mes ? 'presmes' : 'presem';
+  h += '<div class="row presctl"><div class="seg" role="group" aria-label="Ver por"><button data-presvista="semana" aria-pressed="' + !mes + '">Semana</button><button data-presvista="mes" aria-pressed="' + mes + '">Mês</button></div>' +
+    '<div class="seg" role="group" aria-label="Trocar de ' + (mes ? 'mês' : 'semana') + '"><button data-' + at + '="-1" aria-label="' + (mes ? 'Mês anterior' : 'Semana anterior') + '">‹</button><button data-' + at + '="0"' + (off === 0 ? ' disabled' : '') + '>' + (mes ? 'Este mês' : 'Esta semana') + '</button><button data-' + at + '="1" aria-label="' + (mes ? 'Próximo mês' : 'Próxima semana') + '"' + (off >= 0 ? ' disabled' : '') + '>›</button></div></div></div>';
+  if (mes) {
+    const d1 = mesDe(presMes), ym = d1.slice(0, 7), cel = [];
+    for (let d = segundaDe(d1); ; d = maisDias(d, 1)) { if (d.slice(0, 7) > ym && cel.length % 7 === 0) break; cel.push(d); }
+    h += '<div class="pmes" role="grid" aria-label="' + nomeMes(d1, true) + '">' + DIAS_SEM.map((n) => '<span class="pmh">' + n + '</span>').join('') + cel.map((d) => {
+      const fui = d in S.pres, m = S.pres[d], fora = d.slice(0, 7) !== ym;
+      return '<button class="pmd' + (fora ? ' fora' : '') + (fui ? ' fui' : '') + (d === hj ? ' hoje' : '') + (d === presSel ? ' sel' : '') + '" data-presd="' + d + '"' + (d > hj ? ' disabled' : '') +
+        ' aria-pressed="' + fui + '" aria-label="' + dataBR(d) + (fui ? ', fui treinar' + (m ? ', ' + minTxt(m) : '') : '') + '"><span>' + +d.slice(8) + '</span>' + (fui ? '<small>' + (m ? minTxt(m) : 'Oss!') + '</small>' : '') + '</button>';
+    }).join('') + '</div>';
+    if (presSel && presSel.slice(0, 7) === ym) {
+      const nd = DIAS_SEM[(new Date(presSel + 'T12:00:00').getDay() + 6) % 7] + ', ' + dataBR(presSel).slice(0, 5);
+      h += '<div class="psel">' + (presSel in S.pres
+        ? '<b>' + nd + '</b> <span>Oss! · tempo</span> <select class="ptempo" data-prestempo="' + presSel + '" aria-label="Tempo de treino em ' + nd + '">' + opsTempo(S.pres[presSel]) + '</select> <button class="btn quiet" data-pres="' + presSel + '">Não fui</button>'
+        : '<b>' + nd + '</b> <span class="note">sem treino marcado</span> <button class="btn quiet" data-pres="' + presSel + '">Oss! Treinei</button>') + '</div>';
+    } else h += '<p class="note" style="margin:6px 0">Toque no dia em que treinou para dar um Oss! Toque num dia com Oss! para anotar o tempo ou desmarcar.</p>';
+    const ant = [1, 2, 3].map((k) => { const m1 = mesDe(presMes - k); return [m1, somaPres(diasDoMes(m1))]; });
+    h += '<div class="presant">' + ant.map(([m1, x]) => '<span class="note">' + nomeMes(m1) + ': ' + (x.n ? resumoPres(x) : '—') + '</span>').join('') +
+      '<span class="note">Total: <b>' + resumoPres(somaPres(Object.keys(S.pres))) + '</b></span></div>';
+    h += graficoMeses(d1.slice(0, 4), d1.slice(0, 7));
+  } else {
+    const seg = maisDias(segundaDe(hj), presSem * 7), dias = DIAS_SEM.map((_, i) => maisDias(seg, i));
+    h += '<div class="presdias">' + dias.map((d, i) => {
+      const fui = d in S.pres, m = S.pres[d], futuro = d > hj;
+      return '<div class="pdia' + (fui ? ' fui' : '') + (d === hj ? ' hoje' : '') + '"><span class="pdn">' + DIAS_SEM[i] + ' <small>' + dataBR(d).slice(0, 5) + '</small></span>' +
+        '<button class="pfui" data-pres="' + d + '" aria-pressed="' + fui + '"' + (futuro ? ' disabled' : '') + ' aria-label="' + (fui ? 'Fui treinar' : 'Não marquei') + ' em ' + DIAS_SEM[i] + ' ' + dataBR(d).slice(0, 5) + '">' + (fui ? 'Oss!' : futuro ? '·' : 'Oss?') + '</button>' +
+        (fui ? '<select class="ptempo" data-prestempo="' + d + '" aria-label="Tempo de treino em ' + DIAS_SEM[i] + '">' + opsTempo(m) + '</select>' : '') + '</div>';
+    }).join('') + '</div>';
+    const ant = [1, 2, 3, 4].map((k) => { const s0 = maisDias(seg, -7 * k); return [s0, somaPres(DIAS_SEM.map((_, i) => maisDias(s0, i)))]; });
+    const rm = somaPres(diasDoMes(hj));
+    h += '<div class="presant"><span class="note">' + nomeMes(hj) + ': <b>' + resumoPres(rm) + '</b></span>' +
+      ant.map(([s0, x]) => '<span class="note">' + dataBR(s0).slice(0, 5) + ': ' + (x.n ? resumoPres(x) : '—') + '</span>').join('') + '</div>';
+    h += graficoMeses(seg.slice(0, 4), '');
+  }
+  if ((hj in S.pres) && !nReg && (mes ? presMes === 0 : presSem === 0)) h += '<p class="note" style="margin:8px 0 0">Treinou hoje? Anote o que o professor ensinou em "+ O que aprendi no treino".</p>';
+  return h + '</section>';
+}
 function vTreinos() {
   const tr = S.dicas.filter((d) => d.orig === 'treino');
   const seg0 = segundaDe(hoje()), estaSemana = tr.filter((d) => d.data >= seg0);
-  let h = '<div class="sum"><div><b>Treinos</b> <span class="note">' + tr.length + ' registros das aulas práticas</span></div><button class="btn primary" id="tnovo">+ O que aprendi no treino</button></div>';
-  h += '<div class="decorar"><div><b>Rotina da semana</b><p class="note">' + (estaSemana.length
-    ? 'Esta semana: ' + estaSemana.length + (estaSemana.length > 1 ? ' registros' : ' registro') + '. Depois de cada treino, anote o que o professor ensinou.'
-    : 'Nada registrado nesta semana (desde ' + dataBR(seg0).slice(0, 5) + '). Depois do treino, anote o que o professor ensinou: posição, técnica, detalhes.') + '</p></div></div>';
+  let h = abasTreino('treinos') + '<div class="sum"><div><b>' + tr.length + (tr.length === 1 ? ' registro' : ' registros') + '</b> <span class="note">das aulas práticas</span></div><button class="btn primary" id="tnovo">+ O que aprendi no treino</button></div>';
+  h += filtroTreinos(S.dicas.filter((d) => d.orig === 'treino' || d.sei)); // filtra "Já sei fazer" e "O que foi ensinado" (o calendário e os cartões não)
+  h += cartaoPresenca(estaSemana.length);
   h += cartaoTestado();
   h += cartaoCrono();
   // o que já sei fazer, por posição (de qualquer origem: treino, curso ou dica)
-  const sei = S.dicas.filter((d) => d.sei);
+  const sei = S.dicas.filter((d) => d.sei && passaFT(d));
   h += '<h2 class="h">Já sei fazer <span class="note">' + sei.length + '</span></h2>';
   if (!sei.length) h += '<p class="note">Marque "Sei fazer?" numa técnica, drill ou dica quando conseguir fazer no treino. Ela aparece aqui, por posição.</p>';
   else {
@@ -1388,20 +1538,77 @@ function vTreinos() {
   // registros por semana
   h += '<h2 class="h">O que foi ensinado</h2>';
   if (!tr.length) return h + '<div class="empty">Nenhum treino registrado ainda. Use "+ O que aprendi no treino" depois da aula.</div>';
+  const trf = tr.filter((d) => passaFT(d));
+  if (!trf.length) return h + '<div class="empty">Nenhum registro de treino com este filtro. <button class="btn quiet" data-ft="limpar:1">Limpar filtro</button></div>';
   const porSemana = new Map();
-  tr.slice().sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : a.criada < b.criada ? 1 : -1)).forEach((d) => { const k = segundaDe(d.data || d.criada || hoje()); if (!porSemana.has(k)) porSemana.set(k, []); porSemana.get(k).push(d); });
+  trf.slice().sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : a.criada < b.criada ? 1 : -1)).forEach((d) => { const k = segundaDe(d.data || d.criada || hoje()); if (!porSemana.has(k)) porSemana.set(k, []); porSemana.get(k).push(d); });
   porSemana.forEach((ds, k) => {
     h += '<div class="dia sem"><h3>' + (k === seg0 ? 'Esta semana' : 'Semana de ' + dataBR(k).slice(0, 5) + ' a ' + dataBR(maisDias(k, 6)).slice(0, 5)) + '</h3><span>' + ds.length + (ds.length > 1 ? ' registros' : ' registro') + '</span></div>' + ds.map(itemDica).join('');
   });
   return h;
 }
+// ---- Filtro de Treinos (pedido do Carlos, 12/12): o mesmo do Foco, valendo nas 3 abas (Treinos, Dicas, Dicas importantes) ----
+const FT_PADRAO = { jogo: 'todos', pos: 'todas', fase: '', tipos: [], mod: 'todas', tec: '', con: '', novas: false };
+const FT = Object.assign({}, FT_PADRAO, lsGet('filtroTreinos', {}));
+if (!JOGOS[FT.jogo]) FT.jogo = 'todos';
+if (!Array.isArray(FT.tipos)) FT.tipos = [];
+function salvarFT() { lsSet('filtroTreinos', FT); }
+function limparFT() { Object.assign(FT, FT_PADRAO, { tipos: [] }); salvarFT(); }
+function ftLigado() { return FT.jogo !== 'todos' || FT.pos !== 'todas' || FT.fase || FT.tipos.length || FT.mod !== 'todas' || FT.tec || FT.con || FT.novas; }
+function passaFT(d, semPos, semJogo) {
+  if (!semJogo && FT.jogo !== 'todos') {
+    const jp = jogoPos(d);
+    if (!jp.some((k) => k.startsWith(FT.jogo + '|'))) return false;
+    if (!semPos && FT.pos !== 'todas' && jp.indexOf(FT.jogo + '|' + FT.pos) < 0) return false;
+  } else if (!semPos && FT.pos !== 'todas' && d.pos.indexOf(FT.pos) < 0) return false;
+  if (FT.fase && d.fase && d.fase !== FT.fase) return false; // sem fase marcada = vale nas três (como no Foco)
+  if (FT.tipos.length && !d.tipo.some((t) => FT.tipos.indexOf(t) >= 0)) return false;
+  if (FT.tec && d.tec.indexOf(FT.tec) < 0) return false;
+  if (FT.con && d.con.indexOf(FT.con) < 0) return false;
+  if (FT.mod !== 'todas' && !d.refs.some((r) => { const x = BYID.get(r.aula); return x && passaModalidade(x, FT.mod); })) return false; // pela aula ligada
+  if (FT.novas && !(d.criada && d.criada >= maisDias(hoje(), -NOVA_DIAS))) return false;
+  return true;
+}
+function filtroTreinos(universo) {
+  const jc = {}, base0 = universo.filter((d) => passaFT(d, true, true));
+  base0.forEach((d) => new Set(jogoPos(d).map((k) => k.split('|')[0])).forEach((j) => { jc[j] = (jc[j] || 0) + 1; }));
+  const posDoJogo = (d) => (FT.jogo === 'todos' ? d.pos : jogoPos(d).filter((k) => k.startsWith(FT.jogo + '|')).map((k) => k.split('|')[1]));
+  const base = universo.filter((d) => passaFT(d, true)), pc = {}, existe = {};
+  base.forEach((d) => posDoJogo(d).forEach((p) => { pc[p] = (pc[p] || 0) + 1; }));
+  universo.forEach((d) => posDoJogo(d).forEach((p) => { existe[p] = 1; }));
+  let h = '<div class="box ftr"><div class="label" style="margin-top:2px">Jogo</div><div class="chips wrapdesk">' +
+    '<button class="chip" data-ft="jogo:todos" aria-pressed="' + (FT.jogo === 'todos') + '">Todos<small>' + base0.length + '</small></button>' +
+    Object.keys(JOGOS).map((j) => '<button class="chip" data-ft="jogo:' + j + '" aria-pressed="' + (FT.jogo === j) + '"' + (jc[j] ? '' : ' disabled') + '>' + JOGOS[j] + '<small>' + (jc[j] || 0) + '</small></button>').join('') + '</div>';
+  h += '<div class="label">Posição</div><div class="chips wrapdesk"><button class="chip" data-ft="pos:todas" aria-pressed="' + (FT.pos === 'todas') + '">Todas<small>' + base.length + '</small></button>';
+  GRUPOS.forEach(([, ks]) => {
+    const vis = ks.filter((k) => existe[k]); if (!vis.length) return;
+    h += '<span class="sep" aria-hidden="true"></span>' + vis.map((k) => '<button class="chip" data-ft="pos:' + k + '" aria-pressed="' + (FT.pos === k) + '"' + (pc[k] ? '' : ' disabled') + '>' + esc(rotulo('pos', k)) + '<small>' + (pc[k] || 0) + '</small></button>').join('');
+  });
+  h += '</div><div class="label">Fase</div><div class="seg" role="group" aria-label="Fase">' +
+    [['', 'Todas'], ['defesa', 'Defesa'], ['controle', 'Controle'], ['ataque', 'Ataque']].map(([k, t]) => '<button data-ft="fase:' + k + '" aria-pressed="' + (FT.fase === k) + '">' + t + '</button>').join('') + '</div>';
+  h += '<div class="label">Tipo de objetivo</div><div class="chips wrapdesk">' + Object.keys(todos('tipo')).map((k) => '<button class="chip" data-ft="tipo:' + k + '" aria-pressed="' + (FT.tipos.indexOf(k) >= 0) + '">' + esc(rotulo('tipo', k)) + '</button>').join('') + '</div>';
+  h += '<div class="row" style="margin-top:12px"><div class="seg" role="group" aria-label="Modalidade">' + [['todas', 'Todas'], ['kimono', 'Só kimono'], ['nogi', 'Só NO GI']].map(([k, t]) => '<button data-ft="mod:' + k + '" aria-pressed="' + (FT.mod === k) + '">' + t + '</button>').join('') + '</div>' +
+    '<select id="fttec" aria-label="Técnica"><option value="">Todas as técnicas</option>' + Object.keys(todos('tec')).map((k) => '<option value="' + k + '"' + (FT.tec === k ? ' selected' : '') + '>' + esc(rotulo('tec', k)) + '</option>').join('') + '</select>' +
+    '<select id="ftcon" aria-label="Conceito"><option value="">Todos os conceitos</option>' + Object.keys(todos('con')).map((k) => '<option value="' + k + '"' + (FT.con === k ? ' selected' : '') + '>' + esc(rotulo('con', k)) + '</option>').join('') + '</select></div>';
+  const n = universo.filter((d) => passaFT(d)).length;
+  h += '<div class="row" style="margin:10px 0 0;gap:12px"><label class="opt"><input type="checkbox" id="ftnov"' + (FT.novas ? ' checked' : '') + '> Só novas (' + NOVA_DIAS + ' dias)</label>' +
+    (ftLigado() ? '<span class="note">' + n + ' de ' + universo.length + ' com este filtro</span><button class="btn quiet" data-ft="limpar:1">Limpar filtro</button>' : '') + '</div></div>';
+  return h;
+}
+function cliqueFT(t) {
+  const b = t.closest('[data-ft]'); if (!b) return false;
+  const i = b.dataset.ft.indexOf(':'), k = b.dataset.ft.slice(0, i), v = b.dataset.ft.slice(i + 1);
+  if (k === 'limpar') limparFT();
+  else if (k === 'tipo') { const j = FT.tipos.indexOf(v); if (j >= 0) FT.tipos.splice(j, 1); else FT.tipos.push(v); }
+  else { FT[k] = v; if (k === 'jogo' && FT.jogo !== 'todos' && FT.pos !== 'todas' && !S.dicas.some((d) => jogoPos(d).indexOf(FT.jogo + '|' + FT.pos) >= 0)) FT.pos = 'todas'; }
+  salvarFT(); render(); return true;
+}
 function passaFiltroDica(d) {
-  return (FD.so !== 'star' || d.star) && (FD.so !== 'sei' || d.sei) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : FD.k === 'treino' ? d.orig === 'treino' : d.k === FD.k)) && (!FD.tec || d.tec.indexOf(FD.tec) >= 0) &&
-    (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0)) &&
-    (!FD.obj || (FD.obj === '-' ? !d.tipo.length : d.tipo.indexOf(FD.obj) >= 0));
+  return (FD.so !== 'star' || d.star) && (FD.so !== 'sei' || d.sei) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : FD.k === 'imp' ? d.imp : FD.k === 'treino' ? d.orig === 'treino' : d.k === FD.k)) && passaFT(d);
 }
 function vDicas() {
-  let h = '<div class="sum"><div><b>' + S.dicas.length + ' dicas</b></div><button class="btn primary" id="dnova">+ Nova dica</button></div>';
+  let h = abasSemana('dicas') + '<div class="sum"><div><b>' + S.dicas.length + ' dicas</b></div><button class="btn primary" id="dnova">+ Nova dica</button></div>';
+  h += filtroTreinos(S.dicas);
   h += '<p class="note">Aqui ficam as dicas, as técnicas e os drills que você tirou das aulas. Dentro de uma aula, use "+ Dica" para salvar o trecho do vídeo. Ligue uma dica à outra com "+ Próximo passo" para montar sequências, como guarda fechada → omoplata → armlock.</p>';
   const usadas = new Set(), tecs = new Set(); let gerais = false;
   S.dicas.forEach((d) => { if (!d.pos.length) gerais = true; d.pos.forEach((p) => usadas.add(p)); d.tec.forEach((k) => tecs.add(k)); });
@@ -1411,12 +1618,8 @@ function vDicas() {
     // lado a lado: colunas por posição ou por objetivo (pedido do Carlos, 01/12)
     (FD.vista === 'colunas' ? '<div class="seg" role="group" aria-label="Colunas por">' + [['pos', 'Colunas por posição'], ['obj', 'Colunas por objetivo']].map(([k, t]) => '<button data-dcol="' + k + '" aria-pressed="' + (FD.col === k) + '">' + t + '</button>').join('') + '</div>' : '') +
     '<div class="seg" role="group" aria-label="Quais dicas">' + [['todas', 'Todas'], ['sei', '✓ Sei fazer']].map(([k, t]) => '<button data-dso="' + k + '" aria-pressed="' + (FD.so === k) + '">' + t + '</button>').join('') + '</div></div>' +
-    '<div class="row" style="margin:8px 0 4px"><select id="dk" aria-label="Tipo"><option value="">Dicas, técnicas e drills</option>' + [['dica', 'Só dicas'], ['tecnica', 'Só técnicas'], ['drill', 'Só drills'], ['treino', 'Só do treino']].map(([k, t]) => '<option value="' + k + '"' + (FD.k === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
-    '<select id="dpos" aria-label="Posição"><option value="">Todas as posições</option>' + (gerais ? '<option value="-"' + (FD.pos === '-' ? ' selected' : '') + '>Qualquer posição</option>' : '') +
-    ordemPos.map((p) => '<option value="' + p + '"' + (FD.pos === p ? ' selected' : '') + '>' + esc(rotulo('pos', p)) + '</option>').join('') + '</select>' +
-    '<select id="dobj" aria-label="Objetivo"><option value="">Todos os objetivos</option>' + (semObj ? '<option value="-"' + (FD.obj === '-' ? ' selected' : '') + '>Sem objetivo</option>' : '') +
-    Object.keys(todos('tipo')).filter((k) => objs.has(k)).map((k) => '<option value="' + k + '"' + (FD.obj === k ? ' selected' : '') + '>' + esc(rotulo('tipo', k)) + '</option>').join('') + '</select>' +
-    (tecs.size ? '<select id="dtec" aria-label="Finalização"><option value="">Todas as finalizações</option>' + Object.keys(todos('tec')).filter((k) => tecs.has(k)).map((k) => '<option value="' + k + '"' + (FD.tec === k ? ' selected' : '') + '>' + esc(rotulo('tec', k)) + '</option>').join('') + '</select>' : '') + '</div>';
+    '<div class="row" style="margin:8px 0 4px"><select id="dk" aria-label="Tipo"><option value="">Dicas, técnicas e drills</option>' + [['dica', 'Só dicas'], ['tecnica', 'Só técnicas'], ['drill', 'Só drills'], ['imp', 'Só trechos importantes'], ['treino', 'Só do treino']].map(([k, t]) => '<option value="' + k + '"' + (FD.k === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+    '</div>';
   // barra de busca (pedido do Carlos, 01/12): procura no texto, situação, por quê, posição, finalização, conceito, professor, aula ligada e categorias
   h += '<div class="dbusca"><input type="search" id="dq" class="campo" placeholder="Buscar nas dicas: armlock, montada, pegada na gola..." value="' + esc(FD.q) + '" autocomplete="off" aria-label="Buscar nas dicas"></div>';
   return h + '<div id="dres">' + resultadoDicas(ordemPos) + '</div>';
@@ -1424,7 +1627,7 @@ function vDicas() {
 function textoDaDica(d) {
   const aulas = d.refs.map((r) => { const x = BYID.get(r.aula); return x ? x.t + ' ' + x.c : ''; });
   const cats = d.ttc.map((k) => (S.ttcats.find((c) => c.id === k) || {}).nome || '');
-  return textoBusca([d.sit, d.faca, d.pq, d.prof, KINDL[d.k] || '', FASES[d.fase] || ''].concat(d.pos.map((k) => rotulo('pos', k)), d.tec.map((k) => rotulo('tec', k)), d.con.map((k) => rotulo('con', k)), d.tipo.map((k) => rotulo('tipo', k)), aulas, cats).join(' | '));
+  return textoBusca([d.sit, d.faca, d.pq, d.prof, KINDL[d.k] || '', d.imp ? 'trecho importante' : '', FASES[d.fase] || ''].concat(d.pos.map((k) => rotulo('pos', k)), d.tec.map((k) => rotulo('tec', k)), d.con.map((k) => rotulo('con', k)), d.tipo.map((k) => rotulo('tipo', k)), aulas, cats).join(' | '));
 }
 function passaBuscaDica(d) { const q = String(FD.q || '').trim(); return !q || achaTodas(textoDaDica(d), palavrasBusca(q)); }
 function resultadoDicas(ordemPos) {
@@ -1439,7 +1642,7 @@ function resultadoDicas(ordemPos) {
   if (FD.vista === 'colunas') return h + colunasDicas(lista, ordemPos);
   // agrupa: primeiro as que valem em qualquer posição, depois por posição
   const grupos = new Map([['-', []]]); ordemPos.forEach((p) => grupos.set(p, []));
-  lista.forEach((d) => { const k = FD.pos && FD.pos !== '-' ? FD.pos : (d.pos[0] || '-'); grupos.get(k).push(d); });
+  lista.forEach((d) => { const k = FT.pos !== 'todas' && d.pos.indexOf(FT.pos) >= 0 ? FT.pos : (d.pos[0] || '-'); grupos.get(k).push(d); });
   grupos.forEach((ds, k) => {
     if (!ds.length) return;
     ds.sort((a, b) => (a.criada < b.criada ? -1 : 1));
@@ -1452,11 +1655,12 @@ function resultadoDicas(ordemPos) {
 const DICA_ABERTA = new Set();
 function colunasDicas(lista, ordemPos) {
   // colunas por posição (FD.col 'pos') ou por objetivo (FD.col 'obj' = o "tipo de objetivo" da dica)
-  const porObj = FD.col === 'obj', campo = porObj ? 'tipo' : 'pos', escolhido = porObj ? FD.obj : FD.pos;
+  const porObj = FD.col === 'obj', campo = porObj ? 'tipo' : 'pos';
+  const colOk = (p) => (porObj ? !FT.tipos.length || FT.tipos.indexOf(p) >= 0 : FT.pos === 'todas' || FT.pos === p); // filtro de Treinos escolheu posição/objetivo: só essas colunas
   const ordem = porObj ? Object.keys(todos('tipo')) : ordemPos;
   const cols = new Map(porObj ? [] : [['-', []]]); ordem.forEach((p) => cols.set(p, []));
   if (porObj) cols.set('-', []); // "Sem objetivo" fica por último
-  lista.forEach((d) => (d[campo].length ? d[campo] : ['-']).forEach((p) => { if (!escolhido || escolhido === '-' || escolhido === p) { if (!cols.has(p)) cols.set(p, []); cols.get(p).push(d); } }));
+  lista.forEach((d) => (d[campo].length ? d[campo] : ['-']).forEach((p) => { if (colOk(p)) { if (!cols.has(p)) cols.set(p, []); cols.get(p).push(d); } }));
   let h = '<div class="kanban dcols">';
   cols.forEach((ds, p) => {
     if (!ds.length) return;
@@ -1464,7 +1668,7 @@ function colunasDicas(lista, ordemPos) {
     h += '<section class="kcol"><div class="khead"><h3>' + (p === '-' ? (porObj ? 'Sem objetivo' : 'Qualquer posição') : esc(rotulo(campo, p))) + ' <small class="note">' + ds.length + '</small></h3></div><div class="list">' +
       ds.map((d) => {
         const tr = d.refs.find((r) => r.ts != null);
-        const meta = [d.k !== 'dica' ? KINDL[d.k] : '', d.fase ? FASES[d.fase] : ''].concat(porObj ? d.pos.map((k) => rotulo('pos', k)) : [], d.tec.map((k) => rotulo('tec', k)), tr ? '▶ ' + trechoTxt(tr) : '', d.sei ? '✓ Sei fazer' : '', d.orig === 'treino' ? 'Treino' : '').filter(Boolean);
+        const meta = [d.imp ? '📌 Importante' : '', d.k !== 'dica' ? KINDL[d.k] : '', d.fase ? FASES[d.fase] : ''].concat(porObj ? d.pos.map((k) => rotulo('pos', k)) : [], d.tec.map((k) => rotulo('tec', k)), tr ? '▶ ' + trechoTxt(tr) : '', d.sei ? '✓ Sei fazer' : '', d.orig === 'treino' ? 'Treino' : '').filter(Boolean);
         return '<details class="dmini" data-dab="' + esc(d.id) + '"' + (DICA_ABERTA.has(d.id) ? ' open' : '') + '><summary><b>' + esc(curto(d)) + '</b>' +
           (d.sit && d.sit !== curto(d) ? '<span class="note">' + esc(d.sit) + '</span>' : '') + (meta.length ? '<span class="dmeta">' + meta.map(esc).join(' · ') + '</span>' : '') + '</summary>' + itemDica(d) + '</details>';
       }).join('') + '</div></section>';
@@ -1477,7 +1681,7 @@ function vSequencias() {
   const temEntrada = new Set(); S.dicas.forEach((d) => d.liga.forEach((l) => temEntrada.add(l.id)));
   const ligadas = S.dicas.filter((d) => d.liga.length || temEntrada.has(d.id));
   if (!ligadas.length) return '<div class="empty">Nenhuma sequência ainda. Em uma dica, toque em "+ Próximo passo" para criar o passo seguinte já ligado, ou use "Daqui vai para" ao editar.</div>';
-  const dentro = (d) => (!FD.pos || (FD.pos === '-' ? !d.pos.length : d.pos.indexOf(FD.pos) >= 0)) && (!FD.tec || d.tec.indexOf(FD.tec) >= 0) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : d.k === FD.k)) && (!FD.obj || (FD.obj === '-' ? !d.tipo.length : d.tipo.indexOf(FD.obj) >= 0)) && passaBuscaDica(d);
+  const dentro = (d) => passaFT(d) && (!FD.k || (FD.k === 'drill' ? ehDrill(d.k) : FD.k === 'imp' ? d.imp : d.k === FD.k)) && passaBuscaDica(d);
   const vistos = new Set();
   function no(d, se, cam) {
     const ciclo = cam.has(d.id); vistos.add(d.id);
@@ -1530,7 +1734,7 @@ function caixaDicasFoco() {
     '<button class="btn quiet" data-dicaspos="' + F.pos + '">Ver as ' + ds.length + (ds.length === 1 ? ' dica' : ' dicas') + ' desta posição</button></div>';
 }
 function irParaDica(id) {
-  Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '', vista: 'lista' }); REV = null;
+  Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '', vista: 'lista' }); limparFT(); REV = null;
   if (location.hash !== '#dicas') location.hash = '#dicas'; else render();
   setTimeout(() => {
     const el = document.getElementById('dica-' + id); if (!el) return;
@@ -1548,13 +1752,13 @@ function abrirDica(id, aulaId, deId, treino) {
     const drill = x && x.tipo.find(ehDrill);
     DI = {
       id: '', k: drill || (de || treino ? 'tecnica' : 'dica'), sit: '', faca: '', pq: '',
-      pos: x ? x.pos.filter((p) => p !== 'geral') : de ? de.pos.slice() : (FD.pos && FD.pos !== '-' ? [FD.pos] : []),
+      pos: x ? x.pos.filter((p) => p !== 'geral') : de ? de.pos.slice() : (FT.pos !== 'todas' ? [FT.pos] : []),
       fase: x && x.fs.length === 1 ? x.fs[0] : '', con: x ? x.con.slice() : [], tec: x && x.tec ? x.tec.filter((k) => TECL[k]) : [], tipo: x ? x.tipo.slice() : [],
       orig: treino || (de && de.orig === 'treino') ? 'treino' : '', data: treino ? hoje() : de && de.orig === 'treino' ? de.data : '', prof: de ? de.prof : treino ? ultimoProf() : '', sei: false,
       star: false, refs: x ? [{ aula: x.id, ts: x.ini != null ? x.ini : null, fim: null }] : [], img: [], yt: [], liga: [], de: de ? de.id : '', deSe: '', tt: '', ttc: [],
     };
   }
-  DI.novas = []; DI.remover = []; DI.busca = '';
+  DI.novas = []; DI.remover = []; DI.busca = ''; DI.colet = DI.id ? emColetaneas(DI.id).map((c) => c.id) : [];
   desenharDica();
   document.getElementById('modal').hidden = false;
   document.getElementById('dfaca').focus();
@@ -1601,14 +1805,17 @@ function desenharDica() {
       return '<li><div class="rt ref">' + pv.botao + '<div><b>' + esc(v ? v.t : 'Aula não encontrada') + '</b> <span class="note">' + esc(v ? v.c + (dur(v) ? ' · ' + dur(v) : '') : '') + '</span></div></div>' + pv.video +
         '<div class="row" style="gap:8px"><label class="opt">de <input class="campo tm" data-rts="' + i + '" inputmode="numeric" placeholder="3:10" value="' + tv('ts', 'tsTxt') + '"></label>' +
         '<label class="opt">até <input class="campo tm" data-rfim="' + i + '" inputmode="numeric" placeholder="4:20" value="' + tv('fim', 'fimTxt') + '"></label>' +
-        '<button class="btn quiet" data-rrm="' + i + '">Tirar</button></div></li>';
+        '<button class="btn quiet" data-rrm="' + i + '">Tirar</button>' + (DI.refs.length < 10 ? '<button class="btn quiet" data-rmais="' + i + '" title="Mais uma variação desta mesma aula, nesta dica">+ Outro trecho desta aula</button>' : '') + (DI_PL && PL && r.aula === PL.id && (DI.ra === i || (DI.ra == null && !DI.novoTr && DI.refs.map((o) => o.aula).lastIndexOf(PL.id) === i)) ? '<span class="note">◀ marcando pelo vídeo</span>' : '') + '</div></li>';
     }).join('') + '</ul>' : '') +
     '<input type="search" class="campo" id="rq" placeholder="Buscar aula para ligar (título, curso ou professor)" value="' + esc(DI.busca) + '" autocomplete="off" aria-label="Buscar aula para ligar">' +
     '<div id="rres">' + resultadosAula() + '</div>' +
     '<label class="opt" style="margin-top:12px;display:flex"><input type="checkbox" id="dsei"' + (DI.sei ? ' checked' : '') + '> ✓ Já sei fazer</label>' +
+    '<label class="opt" style="margin-top:6px;display:flex"><input type="checkbox" id="dimp"' + (DI.imp ? ' checked' : '') + '> 📌 Trecho importante</label>' +
     '<label class="opt" style="margin-top:6px;display:flex"><input type="checkbox" id="dtt"' + (DI.tt ? ' checked' : '') + '> 🥋 Levar para "Testado no treino"</label>' +
     (DI.tt ? (S.ttcats.length ? '<div class="chips" aria-label="Categorias do Testado no treino">' + S.ttcats.map((c) => '<button class="chip" data-dttc="' + c.id + '" aria-pressed="' + (DI.ttc.indexOf(c.id) >= 0) + '">' + esc(c.nome) + '</button>').join('') + '</div>'
       : '<p class="note">Crie suas categorias na área Testado no treino (aba Treinos).</p>') : '') +
+    '<div class="label">📚 Salvar nas coletâneas</div><div class="chips" aria-label="Coletâneas">' + S.colet.map((c) => '<button type="button" class="chip" data-dcol="' + c.id + '" aria-pressed="' + (DI.colet.indexOf(c.id) >= 0) + '">' + esc(c.nome) + '</button>').join('') +
+    '<button type="button" class="chip" data-dcolnova="1">+ Nova coletânea</button></div>' +
     '<div class="label">Imagens</div>' + imgs +
     '<div class="label">Posição (nenhuma = vale em qualquer posição)</div>' + chips('pos', POSL, ordemPos.filter((p) => POSL[p] && p !== 'geral')) + meus('pos') + novo('pos') +
     '<div class="label">Fase</div><div class="seg" role="group" aria-label="Fase">' + [['', 'Qualquer'], ['defesa', 'Defesa'], ['controle', 'Controle'], ['ataque', 'Ataque']].map(([k, t]) => '<button data-dfase="' + k + '" aria-pressed="' + (DI.fase === k) + '">' + t + '</button>').join('') + '</div>' +
@@ -1628,6 +1835,7 @@ function lerCamposDica() {
   DI.sit = v('dsit').trim(); DI.faca = v('dfaca').trim(); DI.pq = v('dpq').trim();
   DI.star = false;
   DI.sei = document.getElementById('dsei').checked;
+  const imp = document.getElementById('dimp'); if (imp) DI.imp = imp.checked;
   const tt = document.getElementById('dtt'); if (tt) DI.tt = tt.checked ? (DI.tt || hoje()) : '';
   DI.orig = document.getElementById('dtreino').checked ? 'treino' : '';
   if (v('ddata') !== undefined) DI.data = v('ddata'); if (v('dprof') !== undefined) DI.prof = v('dprof').trim();
@@ -1677,6 +1885,8 @@ function cliqueDica(e) {
   const pvb = t.closest('[data-prev]');
   if (pvb) { lerCamposDica(); const k = pvb.dataset.prev; if (PREV.has(k)) PREV.delete(k); else PREV.add(k); return redesenharDica(); }
   if (t.id === 'dtt') { lerCamposDica(); return redesenharDica(); }
+  if (b && b.dataset.dcol) { lerCamposDica(); const i = DI.colet.indexOf(b.dataset.dcol); if (i >= 0) DI.colet.splice(i, 1); else DI.colet.push(b.dataset.dcol); return redesenharDica(); }
+  if (b && b.dataset.dcolnova) { lerCamposDica(); const nome = (prompt('Nome da nova coletânea (ex.: Drills solo de quadril):') || '').trim(); if (!nome) return; const c = { id: novoIdC('colet'), nome: nome.slice(0, 60), itens: [], cat: catVazia(), criado: hoje(), mt: Date.now() }; S.colet.push(c); DI.colet.push(c.id); salvar(); toast('Coletânea "' + c.nome + '" criada'); return redesenharDica(); }
   if (b && b.dataset.dttc) { lerCamposDica(); const i = DI.ttc.indexOf(b.dataset.dttc); if (i >= 0) DI.ttc.splice(i, 1); else DI.ttc.push(b.dataset.dttc); return redesenharDica(); }
   if (t.id === 'dtreino') { lerCamposDica(); if (DI.orig === 'treino' && !DI.prof) DI.prof = ultimoProf(); return redesenharDica(); }
   if (t.id === 'ytadd') return adicionarYoutube();
@@ -1690,8 +1900,25 @@ function cliqueDica(e) {
   if (rm) { lerCamposDica(); const id = DI.img.splice(+rm.dataset.irm, 1)[0]; const n = DI.novas.indexOf(id); if (n >= 0) { DI.novas.splice(n, 1); apagarAssets([id]); } else DI.remover.push(id); return redesenharDica(); }
   const ra = t.closest('[data-radd]');
   if (ra) { lerCamposDica(); if (DI.refs.length >= 10) { document.getElementById('dmsg').textContent = 'No máximo 10 vídeos por dica.'; return; } const x = BYID.get(ra.dataset.radd); DI.refs.push({ aula: ra.dataset.radd, ts: x && x.ini != null ? x.ini : null, fim: null }); DI.busca = ''; return redesenharDica(); }
+  const rmt = t.closest('[data-rmais]');
+  if (rmt) {
+    lerCamposDica();
+    if (DI.refs.length >= 10) { document.getElementById('dmsg').textContent = 'No máximo 10 trechos por dica.'; return; }
+    const aula = DI.refs[+rmt.dataset.rmais] && DI.refs[+rmt.dataset.rmais].aula; if (!aula) return;
+    const pos = DI.refs.map((o) => o.aula).lastIndexOf(aula) + 1;
+    DI.refs.splice(pos, 0, { aula, ts: null, fim: null });
+    [...PREV].forEach((k) => { if (k.indexOf('ed|') === 0) PREV.delete(k); });
+    if (DI_PL && PL && PL.id === aula) { // ao lado do vídeo: os próximos "Marcar início/fim" vão para este trecho novo
+      DI.ra = pos; DI.novoTr = false; PL.a = null; PL.z = null;
+      const n = DI.refs.filter((o) => o.aula === aula).length;
+      document.getElementById('plmarca').textContent = 'Trecho ' + n + ' desta aula: marque o início e o fim.';
+    } else DI.ra = null;
+    redesenharDica();
+    const campo = document.querySelector('[data-rts="' + pos + '"]'); if (campo && !DI_PL) campo.focus();
+    return;
+  }
   const rr = t.closest('[data-rrm]');
-  if (rr) { lerCamposDica(); DI.refs.splice(+rr.dataset.rrm, 1); [...PREV].forEach((k) => { if (k.indexOf('ed|') === 0) PREV.delete(k); }); return redesenharDica(); }
+  if (rr) { lerCamposDica(); DI.refs.splice(+rr.dataset.rrm, 1); DI.ra = null; [...PREV].forEach((k) => { if (k.indexOf('ed|') === 0) PREV.delete(k); }); return redesenharDica(); }
   const lr = t.closest('[data-lrm]');
   if (lr) { lerCamposDica(); DI.liga.splice(+lr.dataset.lrm, 1); return redesenharDica(); }
   if (t.id === 'ladd') {
@@ -1734,17 +1961,20 @@ function cliqueDica(e) {
       if (z != null && (a == null || z <= a)) { msg.textContent = 'O fim do trecho tem que ser depois do começo' + nome + '.'; return; }
       r.ts = a; r.fim = z;
     }
+    DI.refs = DI.refs.filter((r, i) => (r.ts != null || r.fim != null || !DI.refs.some((o, j) => j !== i && o.aula === r.aula && o.ts != null)) &&
+      DI.refs.findIndex((o) => o.aula === r.aula && o.ts === r.ts && o.fim === r.fim) === i); // tira repetidos
     const velha = DI.id && dicaPorId(DI.id);
     const nova = normDica(Object.assign({}, DI, {
       id: DI.id || 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      criada: DI.criada || hoje(), prox: DI.star && (!velha || !velha.star) ? hoje() : DI.prox,
+      criada: DI.criada || hoje(), mt: Date.now(), prox: DI.star && (!velha || !velha.star) ? hoje() : DI.prox,
     }));
     if (velha) S.dicas[S.dicas.indexOf(velha)] = nova; else S.dicas.push(nova);
+    S.colet.forEach((c) => { const quer = (DI.colet || []).indexOf(c.id) >= 0, tem = c.itens.indexOf(nova.id) >= 0; if (quer && !tem) { c.itens.push(nova.id); c.mt = Date.now(); } else if (!quer && tem) { c.itens = c.itens.filter((id) => id !== nova.id); c.mt = Date.now(); } });
     const de = DI.de && dicaPorId(DI.de);
-    if (de && !de.liga.some((l) => l.id === nova.id)) de.liga.push({ id: nova.id, se: DI.deSe || '' });
+    if (de && !de.liga.some((l) => l.id === nova.id)) { de.liga.push({ id: nova.id, se: DI.deSe || '' }); de.mt = Date.now(); }
     apagarAssets(DI.remover);
     // a aba Dicas guarda o filtro (ex.: só ★ Estrela): se a dica nova ficaria escondida por ele, volta para "Todas"
-    if (!velha && !passaFiltroDica(nova)) { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); }
+    if (!velha && !passaFiltroDica(nova)) { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); limparFT(); }
     salvar(); toast(velha ? 'Dica salva' : de ? 'Próximo passo ligado' : (nova.tt ? 'Salva em Dicas e em Testado no treino' : nova.orig === 'treino' ? 'Salva em Dicas e em Treinos' : 'Salva na aba Dicas') + (nova.refs.some((r) => r.ts != null) ? ' · trecho ' + trechoTxt(nova.refs.find((r) => r.ts != null)) : ''));
     const continuar = DI_PL && PL && !velha; // ao lado do vídeo: já abre outra em branco para seguir anotando
     fecharDica();
@@ -1825,7 +2055,8 @@ function aulasDoCurriculo() {
     (!r.tec || r.tec.some((k) => x.tec.indexOf(k) >= 0)) && (!r.t || r.t.test(semAcento(x.t + ' ' + x.m)));
   CURRICULO.areas.forEach((a) => a.itens.forEach((it) => {
     const r = extras[it.id];
-    CUR_OUTRAS.set(it.id, r ? ordenar(L.filter((x) => !cursos.has(x.id) && bate(x, r))) : []);
+    // a regra pode ser uma lista de regras: basta uma bater
+    CUR_OUTRAS.set(it.id, r ? ordenar(L.filter((x) => !cursos.has(x.id) && [].concat(r).some((q) => bate(x, q)))) : []);
   }));
   return CUR_AULAS;
 }
@@ -1834,12 +2065,12 @@ const CUR_LIM = {};
 let curFiltro = lsGet('curFiltro', 'todos');
 const CUR_ABERTO = new Set();
 function linhaAulaCur(x) {
-  const visto = S.prog[x.id], naFila = S.queue.indexOf(x.id) >= 0;
+  const visto = S.prog[x.id], naFila = emAlgumPlano(x.id);
   const tit = LOCAL ? '<a class="tlink" href="#" data-a="ver">' + esc(x.t) + '</a>' : PC ? '<a class="tlink" href="' + urlNoPC(x.id) + '" target="_blank" rel="noopener">' + esc(x.t) + '</a>' : esc(x.t);
   return '<article class="card crow' + (visto ? ' done' : '') + '" data-id="' + esc(x.id) + '">' + miniatura(x, visto) +
     '<div class="body"><h3>' + tit + '</h3><p class="src">' + esc(x.c) + (dur(x) ? ' · ' + dur(x) : '') + '</p><div class="tags">' + botaoFav(x.id) + '</div></div>' +
     '<div class="acts"><button class="ck" data-a="ck" aria-pressed="' + !!visto + '">' + (visto ? '✓ Vista' : 'Assisti') + '</button>' +
-    '<button class="q" data-a="q" aria-pressed="' + naFila + '">' + (naFila ? 'Na semana' : '+ Semana') + '</button></div></article>';
+    '<button class="q" data-a="q" aria-pressed="' + naFila + '">' + (naFila ? 'No plano' : '+ Plano') + '</button></div></article>';
 }
 // Finalizações em todas as posições: as aulas de outros cursos aparecem agrupadas pela posição
 function porPosicaoCur(os) {
@@ -1867,14 +2098,14 @@ function vCurriculo() {
     h += '<section class="carea"><header><h3><span class="kn">' + (ai + 1) + '</span>' + esc(a.nome) + '</h3>' +
       '<span class="note">' + sei + ' de ' + a.itens.length + ' sei fazer' + (apr ? ' · ' + apr + ' aprendendo' : '') + ' · ' + aulas.length + ' aulas</span>' +
       '<div class="cbar mini"><i class="s" style="width:' + Math.round(100 * sei / a.itens.length) + '%"></i><i class="a" style="width:' + Math.round(100 * apr / a.itens.length) + '%"></i></div>' +
-      (faltam ? '<button class="btn quiet" data-curarea="' + a.id + '">+ Semana (' + faltam + ' aulas)</button>' : '') + '</header>';
+      (faltam ? '<button class="btn quiet" data-curarea="' + a.id + '">+ Plano (' + faltam + ' aulas)</button>' : '') + '</header>';
     h += its.map((it) => {
       const st = S.curr[it.id] || '', xs = mapa.get(it.id) || [], os = outrasDoCurriculo(it.id), vistas = xs.concat(os).filter((x) => S.prog[x.id]).length, aberto = CUR_ABERTO.has(it.id), lim = CUR_LIM[it.id] || (a.porPosicao ? 1e9 : 6);
       return '<div class="citem ' + (st === 's' ? 'sei' : st === 'a' ? 'apr' : '') + '">' +
         '<div class="ctop"><div class="cnome"><b>' + esc(it.nome) + '</b><button class="lk note" data-curabre="' + it.id + '" aria-expanded="' + aberto + '">' + xs.length + (xs.length === 1 ? ' aula' : ' aulas') + (os.length ? ' + ' + os.length + ' de outros cursos' : '') + (vistas ? ' · ' + vistas + (vistas === 1 ? ' vista' : ' vistas') : '') + (aberto ? ' ▴' : ' ▾') + '</button></div>' +
         '<div class="seg cst" role="group" aria-label="Situação: ' + esc(it.nome) + '">' + [['', '—'], ['a', 'Aprendendo'], ['s', 'Sei fazer']].map(([k, t]) => '<button data-curst="' + it.id + '|' + k + '" aria-pressed="' + (st === k) + '">' + t + '</button>').join('') + '</div></div>' +
         (aberto ? '<div class="clabel">Do currículo <small>' + xs.length + '</small></div><div class="list clist">' + xs.map(linhaAulaCur).join('') + '</div>' +
-          (os.length ? '<div class="clabel">Outros cursos, mesmo assunto <small>' + os.length + '</small> <button class="btn quiet" data-curoutsem="' + it.id + '">+ Semana (todas)</button></div>' +
+          (os.length ? '<div class="clabel">Outros cursos, mesmo assunto <small>' + os.length + '</small> <button class="btn quiet" data-curoutsem="' + it.id + '">+ Plano (todas)</button></div>' +
             (a.porPosicao ? porPosicaoCur(os) : '<div class="list clist">' + os.slice(0, lim).map(linhaAulaCur).join('') + '</div>') +
             (os.length > lim ? '<button class="btn kmais" data-curmais="' + it.id + '">Mostrar mais ' + (os.length - lim) + '</button>' : '') : '') : '') + '</div>';
     }).join('') + '</section>';
@@ -2057,15 +2288,12 @@ function render() {
   if (!META) return;
   const m = document.getElementById('main'), y = window.scrollY;
   const voltaK = rolagemKanban();
-  m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'testado' ? vTestado() : tab === 'busca' ? vBusca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : vDados();
-  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, t: S.t });
+  m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'planos' ? vPlanos() : tab === 'plano' ? vPlano() : tab === 'coletaneas' ? vColetaneas() : tab === 'coletanea' ? vColetanea() : tab === 'cronograma' ? vCronograma() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'testado' ? vTestado() : tab === 'importantes' ? vImportantes() : tab === 'biblioteca' ? vBusca() + vBiblioteca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : tab === 'mapa' ? vMapa() : vDados();
+  if (tab === 'mapa') ligarMapa(); else if (MC.el || document.body.classList.contains('commapa')) sairDoMapa();
+  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, crg: S.crg, pres: S.pres, planos: S.planos, colet: S.colet, mapa: S.mapa, t: S.t });
   document.getElementById('nq').textContent = S.queue.length ? S.queue.length : '';
-  const nv = Object.keys(S.prog).filter((id) => BYID.has(id)).length;
-  document.getElementById('nv').textContent = nv ? nv : '';
-  const nd = 0; // sem revisão de dicas, a aba Dicas não mostra contador
   const semTreino = !S.dicas.some((d) => d.orig === 'treino' && d.data >= segundaDe(hoje()));
   document.getElementById('nt').textContent = semTreino ? '•' : '';
-  document.getElementById('nd').textContent = nd ? nd : '';
   document.getElementById('mybelt').innerHTML = belt(S.myf, true);
   window.scrollTo(0, y); voltaK();
 }
@@ -2084,11 +2312,12 @@ document.getElementById('main').addEventListener('click', (e) => {
 document.getElementById('main').addEventListener('toggle', (e) => { const d = e.target; if (d.classList && d.classList.contains('pgrupo')) POS_ABERTA[d.dataset.pgk] = d.open; }, true);
 function renderRes() { const r = document.getElementById('res'); const volta = rolagemKanban(); if (r) r.innerHTML = resultadoFoco(); volta(); }
 function irPara(t) {
-  tab = ['foco', 'cursos', 'semana', 'vistas', 'curriculo', 'dicas', 'treinos', 'crono', 'testado', 'busca', 'painel', 'dados', 'conta'].indexOf(t) >= 0 ? t : 'foco';
-  if (tab === 'busca') statusBusca();
+  tab = ['foco', 'cursos', 'semana', 'planos', 'plano', 'coletaneas', 'coletanea', 'cronograma', 'vistas', 'curriculo', 'dicas', 'treinos', 'crono', 'testado', 'importantes', 'biblioteca', 'painel', 'dados', 'conta', 'mapa'].indexOf(t) >= 0 ? t : t === 'busca' ? 'biblioteca' : 'foco';
+  if (tab === 'biblioteca') statusBusca();
+  if (tab === 'cronograma' && SESSAO && FB.lista) carregarFeedbacks(); // traz o que ele escreveu no outro aparelho
   if (tab === 'conta') { CONTA.erro = ''; CONTA.ok = ''; CONTA.ultimo = ''; if (SESSAO && CONTA.banco !== 'ok') carregarPerfil(); }
   desenharContab();
-  document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' || tab === 'testado' ? 'treinos' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' || tab === 'testado' ? 'treinos' : tab === 'dicas' || tab === 'importantes' || tab === 'cronograma' || tab === 'planos' || tab === 'plano' || tab === 'coletaneas' || tab === 'coletanea' ? 'semana' : tab === 'vistas' ? 'painel' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   render();
 }
 window.addEventListener('hashchange', () => { irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
@@ -2150,27 +2379,357 @@ function itensDoCurriculoDaAula(id) {
   }));
   return out;
 }
-// "+ Semana" em qualquer lugar onde a aula aparece com vídeo (pedido do Carlos, 01/12)
+// "+ Plano" em qualquer lugar onde a aula aparece com vídeo (pedido do Carlos, 01/12)
 function botaoSemana(id, cls) {
-  const on = S.queue.indexOf(id) >= 0;
-  return '<button type="button" class="' + (cls || 'btn quiet') + ' semb" data-sem="' + esc(id) + '" aria-pressed="' + on + '" title="' + (on ? 'Tirar da semana' : 'Pôr na semana') + '">' + (on ? '✓ Na semana' : '+ Semana') + '</button>';
+  const on = emAlgumPlano(id);
+  return '<button type="button" class="' + (cls || 'btn quiet') + ' semb" data-sem="' + esc(id) + '" aria-pressed="' + on + '" title="' + (on ? 'Tirar do plano' : 'Pôr no plano') + '">' + (on ? '✓ No plano' : '+ Plano') + '</button>';
 }
 // troca na hora, sem redesenhar a tela (não fecha o vídeo nem a prévia que estão tocando)
 function atualizarBotoesSemana(id) {
-  const on = S.queue.indexOf(id) >= 0;
-  document.querySelectorAll('[data-sem]').forEach((b) => { if (b.dataset.sem !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? '✓ Na semana' : '+ Semana'; b.title = on ? 'Tirar da semana' : 'Pôr na semana'; });
-  document.querySelectorAll('.card[data-id] [data-a="q"]').forEach((b) => { if (b.closest('.card').dataset.id !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? 'Na semana' : '+ Semana'; });
+  const on = emAlgumPlano(id);
+  document.querySelectorAll('[data-sem]').forEach((b) => { if (b.dataset.sem !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? '✓ No plano' : '+ Plano'; b.title = on ? 'Tirar do plano' : 'Pôr no plano'; });
+  document.querySelectorAll('.card[data-id] [data-a="q"]').forEach((b) => { if (b.closest('.card').dataset.id !== id) return; b.setAttribute('aria-pressed', on); b.textContent = on ? 'No plano' : '+ Plano'; });
   const nq = document.getElementById('nq'); if (nq) nq.textContent = S.queue.length ? S.queue.length : '';
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-sem]'); if (!b) return;
   e.preventDefault();
   const id = b.dataset.sem; if (!BYID.has(id)) return;
-  alternarFila(id);
-  toast(S.queue.indexOf(id) >= 0 ? 'Entrou na semana' : 'Saiu da semana');
-  if (tab === 'semana' && document.getElementById('player').hidden) render(); else atualizarBotoesSemana(id);
+  if (MP && MP.anchor === b) return fecharMenuPlano();
+  abrirMenuPlano([id], b); // 12/12: escolhe em qual plano (ou cria um com nome)
 });
 function alternarFila(id) { const i = S.queue.indexOf(id); if (i >= 0) S.queue.splice(i, 1); else S.queue.push(id); salvar(); }
+// ---------------- Meus planos e Coletâneas (pedidos do Carlos, 12/12) ----------------
+// Plano = playlist de AULAS:   S.planos = [{ id: 'pl-…', nome, aulas: [ids de aula],  cat, criado, mt }]
+// Coletânea = playlist de TRECHOS (dicas, drills solo/dupla): S.colet = [{ id: 'co-…', nome, itens: [ids de dica], cat, criado, mt }]
+// cat = etiquetas do filtro: { jogo, pos: [], fase, tipos: [], mod }. A "Fila de aulas" (S.queue) é a 1ª opção do menu de planos.
+function catVazia() { return { jogo: '', pos: [], fase: '', tipos: [], mod: '' }; }
+function normCatPlano(c, cu) {
+  const r = catVazia(); if (!c || typeof c !== 'object') return r;
+  cu = cu || S.custom;
+  if (JOGOS[c.jogo]) r.jogo = c.jogo;
+  if (Array.isArray(c.pos)) r.pos = [...new Set(c.pos.filter((k) => typeof k === 'string' && (POSL[k] || cu.pos[k])))].slice(0, 30);
+  if (FASES[c.fase]) r.fase = c.fase;
+  if (Array.isArray(c.tipos)) r.tipos = [...new Set(c.tipos.filter((k) => typeof k === 'string' && (TIPOL[k] || cu.tipo[k])))].slice(0, 30);
+  if (c.mod === 'kimono' || c.mod === 'nogi') r.mod = c.mod;
+  return r;
+}
+function normColecao(v, cu, prefixo, campo) {
+  if (!Array.isArray(v)) return [];
+  const vistos = new Set(), re = new RegExp('^' + prefixo + '-[a-z0-9]{4,24}$');
+  return v.filter((p) => p && typeof p.id === 'string' && re.test(p.id) && typeof p.nome === 'string' && p.nome.trim() && !vistos.has(p.id) && vistos.add(p.id))
+    .map((p) => ({
+      id: p.id, nome: p.nome.trim().slice(0, 60),
+      [campo]: Array.isArray(p[campo]) ? [...new Set(p[campo].filter((x) => typeof x === 'string' && x.length <= 40))].slice(0, 600) : [],
+      cat: normCatPlano(p.cat, cu), criado: /^\d{4}-\d{2}-\d{2}$/.test(p.criado || '') ? p.criado : '',
+      mt: typeof p.mt === 'number' && p.mt > 0 ? p.mt : 0,
+    })).slice(0, 100);
+}
+function normPlanos(v, cu) { return normColecao(v, cu, 'pl', 'aulas'); }
+function normColet(v, cu) { return normColecao(v, cu, 'co', 'itens'); }
+// o que muda entre plano e coletânea
+const KC = {
+  plano: { lista: () => S.planos, campo: 'aulas', pref: 'pl', um: 'plano', varios: 'planos', novo: '+ Novo plano', unid: ['aula', 'aulas'], abas: 'planos', aberta: 'plano', ex: 'Raspagens da guarda fechada', o: 'o' },
+  colet: { lista: () => S.colet, campo: 'itens', pref: 'co', um: 'coletânea', varios: 'coletâneas', novo: '+ Nova coletânea', unid: ['trecho', 'trechos'], abas: 'coletaneas', aberta: 'coletanea', ex: 'Drills solo de quadril', o: 'a' },
+};
+function porIdC(tipo, id) { return KC[tipo].lista().find((p) => p.id === id); }
+function planoPorId(id) { return porIdC('plano', id); }
+function coletPorId(id) { return porIdC('colet', id); }
+function emAlgumPlano(id) { return S.queue.indexOf(id) >= 0 || S.planos.some((p) => p.aulas.indexOf(id) >= 0); }
+function emColetaneas(dId) { return S.colet.filter((c) => c.itens.indexOf(dId) >= 0); }
+function novoIdC(tipo) { return KC[tipo].pref + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function listaDe(tipo, pid) { if (tipo === 'plano' && !pid) return S.queue; const p = porIdC(tipo, pid); return p ? p[KC[tipo].campo] : null; }
+function listaDoPlano(pid) { return listaDe('plano', pid); }
+function tocouC(tipo, pid) { const p = pid && porIdC(tipo, pid); if (p) p.mt = Date.now(); }
+function tocouPlano(pid) { tocouC('plano', pid); }
+function nomeDe(tipo, pid) { const p = pid && porIdC(tipo, pid); return p ? p.nome : 'Fila de aulas'; }
+function nomeDoPlano(pid) { return nomeDe('plano', pid); }
+function unidade(tipo, n) { return n + ' ' + KC[tipo].unid[n === 1 ? 0 : 1]; }
+// etiquetas de um plano novo: as do filtro do Foco (aulas) ou do filtro de Treinos (trechos), se ele está lá
+function catDoFoco() {
+  if (tab === 'foco') return normCatPlano({ jogo: F.jogo !== 'todos' ? F.jogo : '', pos: F.pos !== 'todas' ? [F.pos] : [], fase: F.fase, tipos: F.tipos.slice(), mod: F.mod !== 'todas' ? F.mod : '' });
+  if (['treinos', 'dicas', 'importantes'].indexOf(tab) >= 0) return normCatPlano({ jogo: FT.jogo !== 'todos' ? FT.jogo : '', pos: FT.pos !== 'todas' ? [FT.pos] : [], fase: FT.fase, tipos: FT.tipos.slice(), mod: FT.mod !== 'todas' ? FT.mod : '' });
+  return catVazia();
+}
+function rotulosCat(c) {
+  return [c.jogo ? JOGOS[c.jogo] : ''].concat(c.pos.map((k) => rotulo('pos', k)), c.fase ? [FASES[c.fase]] : [], c.tipos.map((k) => rotulo('tipo', k)), c.mod === 'kimono' ? ['Só kimono'] : c.mod === 'nogi' ? ['Só NO GI'] : []).filter(Boolean);
+}
+// o trecho que uma dica mostra: o primeiro vídeo de aula ligado
+function trechoDaDica(d) { const r = d && d.refs.find((o) => BYID.has(o.aula)); return r ? { r, x: BYID.get(r.aula) } : null; }
+
+// ---- menu "Salvar em…": planos (aulas) ou coletâneas (trechos) ----
+let MP = null; // { tipo, ids, anchor, rect, criando }
+function abrirMenuPlano(ids, anchor, tipo) {
+  tipo = tipo || 'plano';
+  ids = [...new Set(ids.filter((id) => (tipo === 'colet' ? dicaPorId(id) : BYID.has(id))))];
+  if (!ids.length) return toast(tipo === 'colet' ? 'Nenhum trecho para pôr na coletânea.' : 'Nenhuma aula para pôr no plano (já vistas ou fora do filtro).');
+  MP = { tipo, ids, anchor, criando: false, rect: anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null };
+  desenharMenuPlano();
+}
+function linhaMenuPlano(pid, nome, lista) {
+  const n = MP.ids.length, tem = MP.ids.filter((id) => lista.indexOf(id) >= 0).length;
+  const estado = tem === n ? '✓ ' + (MP.tipo === 'colet' ? 'todos' : 'todas') : tem ? tem + ' de ' + n : '';
+  return '<button type="button" class="mpl" data-mpl="' + esc(pid) + '" aria-pressed="' + (tem === n) + '"><span class="mplc" aria-hidden="true">' + (tem === n ? '✓' : tem ? '–' : '') + '</span>' +
+    '<span class="mpln">' + esc(nome) + '<small>' + unidade(MP.tipo, lista.length) + '</small></span>' + (n > 1 && estado ? '<span class="note">' + estado + '</span>' : '') + '</button>';
+}
+function desenharMenuPlano() {
+  let el = document.getElementById('mplano');
+  if (!MP) { if (el) el.remove(); document.removeEventListener('mousedown', foraDoMenuPlano, true); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'mplano'; el.className = 'mplano'; el.setAttribute('role', 'dialog'); document.body.appendChild(el); document.addEventListener('mousedown', foraDoMenuPlano, true); }
+  const k = KC[MP.tipo], n = MP.ids.length, cols = k.lista().slice().sort((a, b) => (b.mt || 0) - (a.mt || 0));
+  el.setAttribute('aria-label', 'Salvar em ' + k.um);
+  const titulo = MP.tipo === 'colet' ? (n === 1 ? 'Salvar na coletânea…' : 'Pôr ' + n + ' trechos na coletânea…') : (n === 1 ? 'Salvar em…' : 'Pôr ' + n + ' aulas em…');
+  el.innerHTML = '<div class="mphead"><b>' + titulo + '</b><button type="button" class="lk" data-mpx="1" aria-label="Fechar">✕</button></div>' +
+    '<div class="mplista">' + (MP.tipo === 'plano' ? linhaMenuPlano('', 'Fila de aulas', S.queue) : '') + cols.map((p) => linhaMenuPlano(p.id, p.nome, p[k.campo])).join('') +
+    (MP.tipo === 'colet' && !cols.length ? '<p class="note" style="margin:4px 8px">Você ainda não tem coletâneas. Crie a primeira:</p>' : '') + '</div>' +
+    (MP.criando || (MP.tipo === 'colet' && !cols.length) ? '<div class="mpnovo"><input id="mpnome" maxlength="60" placeholder="Nome d' + k.o + ' ' + k.um + ', ex.: ' + k.ex + '" aria-label="Nome d' + k.o + ' nov' + k.o + ' ' + k.um + '"><button type="button" class="btn primary" data-mpcria="1">Criar</button></div>' +
+      (rotulosCat(catDoFoco()).length ? '<p class="note mpcat">Etiquetas do filtro: ' + rotulosCat(catDoFoco()).map(esc).join(' · ') + '</p>' : '')
+      : '<button type="button" class="btn mpbtnnovo" data-mpnovo="1">' + k.novo + '</button>');
+  // posição: perto do botão no PC; embaixo da tela no celular
+  const r = MP.anchor && document.body.contains(MP.anchor) ? MP.anchor.getBoundingClientRect() : MP.rect;
+  if (r && window.innerWidth > 640) {
+    const w = 320, h = el.offsetHeight || 300;
+    el.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + 'px';
+    const topo = r.bottom + h + 8 < window.innerHeight ? r.bottom + 6 : r.top - h - 6;
+    el.style.top = Math.max(8, Math.min(window.innerHeight - h - 8, topo)) + 'px'; // nunca fora da tela
+    el.classList.remove('folha');
+  } else { el.style.left = ''; el.style.top = ''; el.classList.add('folha'); }
+  if (MP.criando) { const i = document.getElementById('mpnome'); if (i) i.focus(); }
+}
+function foraDoMenuPlano(e) { const el = document.getElementById('mplano'); if (el && !el.contains(e.target) && !(MP && MP.anchor && MP.anchor.contains(e.target))) fecharMenuPlano(); }
+function fecharMenuPlano() { MP = null; desenharMenuPlano(); }
+function depoisDeMudarPlano(ids, tipo) {
+  salvar();
+  if (tipo !== 'colet' && ids.length === 1) atualizarBotoesSemana(ids[0]);
+  const telas = tipo === 'colet' ? ['coletaneas', 'coletanea', 'dicas', 'importantes', 'testado', 'treinos'] : ['semana', 'planos', 'plano', 'foco', 'cursos', 'curriculo'];
+  if (telas.indexOf(tab) >= 0 && document.getElementById('player').hidden && !DI) { const m = MP; render(); MP = m; }
+}
+function escolherNoMenuPlano(pid) {
+  const tipo = MP.tipo, lista = listaDe(tipo, pid); if (!lista) return;
+  const ids = MP.ids, nome = nomeDe(tipo, pid);
+  if (ids.length === 1) {
+    const i = lista.indexOf(ids[0]);
+    if (i >= 0) lista.splice(i, 1); else lista.push(ids[0]);
+    tocouC(tipo, pid); toast(i >= 0 ? 'Saiu de "' + nome + '"' : 'Entrou em "' + nome + '"');
+    depoisDeMudarPlano(ids, tipo); desenharMenuPlano(); return;
+  }
+  let k = 0; ids.forEach((id) => { if (lista.indexOf(id) < 0) { lista.push(id); k++; } });
+  tocouC(tipo, pid); toast(k ? unidade(tipo, k) + ' em "' + nome + '"' : 'Já estavam em "' + nome + '"');
+  fecharMenuPlano(); depoisDeMudarPlano(ids, tipo);
+}
+function criarPlanoDoMenu() {
+  const tipo = MP.tipo, k = KC[tipo], i = document.getElementById('mpnome'), nome = (i && i.value || '').trim();
+  if (!nome) { if (i) { i.focus(); i.placeholder = 'Escreva um nome para ' + k.o + ' ' + k.um; } return; }
+  const p = { id: novoIdC(tipo), nome: nome.slice(0, 60), [k.campo]: MP.ids.slice(), cat: catDoFoco(), criado: hoje(), mt: Date.now() };
+  k.lista().push(p);
+  toast((tipo === 'colet' ? 'Coletânea "' : 'Plano "') + p.nome + '" criad' + k.o + ' com ' + unidade(tipo, MP.ids.length));
+  const ids = MP.ids; fecharMenuPlano(); depoisDeMudarPlano(ids, tipo);
+}
+document.addEventListener('click', (e) => {
+  const el = document.getElementById('mplano'); if (!el || !el.contains(e.target) || !MP) return;
+  const b = e.target.closest('[data-mpl],[data-mpx],[data-mpnovo],[data-mpcria]'); if (!b) return;
+  e.preventDefault();
+  if (b.dataset.mpx) return fecharMenuPlano();
+  if (b.dataset.mpnovo) { MP.criando = true; return desenharMenuPlano(); }
+  if (b.dataset.mpcria) return criarPlanoDoMenu();
+  return escolherNoMenuPlano(b.dataset.mpl);
+});
+document.addEventListener('keydown', (e) => {
+  if (!MP) return;
+  if (e.key === 'Escape') { e.stopPropagation(); return fecharMenuPlano(); }
+  if (e.key === 'Enter' && e.target.id === 'mpnome') { e.preventDefault(); criarPlanoDoMenu(); }
+}, true);
+window.addEventListener('resize', () => { if (MP) desenharMenuPlano(); });
+// botão "📚 Coletânea" nos cartões de dica/trecho
+function botaoColet(d) {
+  const n = emColetaneas(d.id).length;
+  return '<button type="button" class="btn quiet" data-coletm="' + esc(d.id) + '" aria-pressed="' + !!n + '">' + (n ? '📚 Em ' + (n === 1 ? '1 coletânea' : n + ' coletâneas') : '📚 + Coletânea') + '</button>';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-coletm]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  if (MP && MP.anchor === b) return fecharMenuPlano();
+  abrirMenuPlano([b.dataset.coletm], b, 'colet');
+}, true);
+
+// ---- filtro pelas etiquetas (Meus planos e Coletâneas, cada um com o seu) ----
+const FP = Object.assign({ jogo: '', pos: '', fase: '', tipo: '', mod: '' }, lsGet('filtroPlanos', {}));
+const FCO = Object.assign({ jogo: '', pos: '', fase: '', tipo: '', mod: '' }, lsGet('filtroColet', {}));
+function passaCat(c, o) { return (!o.jogo || c.jogo === o.jogo) && (!o.pos || c.pos.indexOf(o.pos) >= 0) && (!o.fase || c.fase === o.fase) && (!o.tipo || c.tipos.indexOf(o.tipo) >= 0) && (!o.mod || c.mod === o.mod); }
+function passaFP(p) { return passaCat(p.cat, FP); }
+function filtroEtiquetas(ps, est, attr, quais) {
+  const conta = (campo, v) => ps.filter((p) => passaCat(p.cat, Object.assign({}, est, { [campo]: v }))).length;
+  const usadas = (campo) => { const s = new Set(); ps.forEach((p) => [].concat(p.cat[campo] || []).forEach((k) => k && s.add(k))); return s; };
+  const chips = (campo, ks, rot) => '<button class="chip" ' + attr + '="' + campo + ':" aria-pressed="' + !est[campo] + '">Todos<small>' + conta(campo, '') + '</small></button>' +
+    ks.map((k) => '<button class="chip" ' + attr + '="' + campo + ':' + k + '" aria-pressed="' + (est[campo] === k) + '">' + esc(rot(k)) + '<small>' + conta(campo, k) + '</small></button>').join('');
+  const jogos = Object.keys(JOGOS).filter((k) => usadas('jogo').has(k)), pos = Object.keys(todos('pos')).filter((k) => usadas('pos').has(k)), tipos = Object.keys(todos('tipo')).filter((k) => usadas('tipos').has(k));
+  if (!jogos.length && !pos.length && !tipos.length && !usadas('fase').size && !usadas('mod').size) return '<p class="note">Dê etiquetas a' + (quais === 'coletâneas' ? 's ' : 'os ') + quais + ' (jogo, posição, fase, objetivo) em "Editar" para poder filtrar aqui.</p>';
+  let h = '<div class="box ftr">';
+  if (jogos.length) h += '<div class="label" style="margin-top:2px">Jogo</div><div class="chips wrapdesk">' + chips('jogo', jogos, (k) => JOGOS[k]) + '</div>';
+  if (pos.length) h += '<div class="label">Posição</div><div class="chips wrapdesk">' + chips('pos', pos, (k) => rotulo('pos', k)) + '</div>';
+  if (usadas('fase').size) h += '<div class="label">Fase</div><div class="chips wrapdesk">' + chips('fase', Object.keys(FASES).filter((k) => usadas('fase').has(k)), (k) => FASES[k]) + '</div>';
+  if (tipos.length) h += '<div class="label">Tipo de objetivo</div><div class="chips wrapdesk">' + chips('tipo', tipos, (k) => rotulo('tipo', k)) + '</div>';
+  if (usadas('mod').size) h += '<div class="label">Modalidade</div><div class="chips wrapdesk">' + chips('mod', ['kimono', 'nogi'].filter((k) => usadas('mod').has(k)), (k) => (k === 'kimono' ? 'Só kimono' : 'Só NO GI')) + '</div>';
+  return h + '</div>';
+}
+function tagsHtml(c) { const t = rotulosCat(c); return t.length ? '<div class="impmeta">' + t.map((x) => '<span class="tag">' + esc(x) + '</span>').join('') + '</div>' : ''; }
+
+// ---- aba "Meus planos" ----
+function vPlanos() {
+  const lista = S.planos.filter(passaFP).sort((a, b) => (b.mt || 0) - (a.mt || 0));
+  let h = abasSemana('planos') + '<div class="sum"><div><b>' + S.planos.length + (S.planos.length === 1 ? ' plano' : ' planos') + '</b> <span class="note">como playlists: dê um nome, junte as aulas e etiquete</span></div><button class="btn primary" data-cnovo="plano">+ Novo plano</button></div>';
+  if (!S.planos.length) return h + '<div class="empty">Nenhum plano ainda. Toque em <b>+ Novo plano</b>, ou em <b>+ Plano</b> em qualquer aula e escolha "+ Novo plano". No Foco, o plano novo já vem com as etiquetas do filtro.</div>';
+  h += filtroEtiquetas(S.planos, FP, 'data-fp', 'planos');
+  if (!lista.length) return h + '<div class="empty">Nenhum plano com essas etiquetas. <button class="btn quiet" data-fp="limpar:1">Mostrar todos</button></div>';
+  return h + '<div class="pllista">' + lista.map(cartaoPlano).join('') + '</div>';
+}
+function cartaoPlano(p) {
+  const xs = p.aulas.map((id) => BYID.get(id)).filter(Boolean), vistas = xs.filter((x) => S.prog[x.id]).length, tot = xs.reduce((s, x) => s + (x.min || 0), 0);
+  const pct = xs.length ? Math.round(vistas / xs.length * 100) : 0;
+  const capa = xs.slice(0, 4).map((x) => '<span class="rthumb">' + fundoMini(x) + '</span>').join('') || '<span class="rthumb plvazio">▶</span>';
+  return '<article class="plcard"><a class="plcapa" href="#plano" data-plabre="' + esc(p.id) + '" aria-label="Abrir o plano ' + esc(p.nome) + '">' + capa + '<span class="pln">' + xs.length + '</span></a>' +
+    '<div class="pltx"><a class="pltit" href="#plano" data-plabre="' + esc(p.id) + '">' + esc(p.nome) + '</a>' +
+    '<div class="note">' + unidade('plano', xs.length) + ' · ' + vistas + ' vistas · ' + horas(tot) + '</div>' +
+    '<div class="bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' + (tagsHtml(p.cat) || '<div class="note">Sem etiquetas</div>') +
+    '<div class="row impacts"><button class="btn" data-plabre="' + esc(p.id) + '">Abrir</button><button class="btn quiet" data-ced="plano|' + esc(p.id) + '">Editar</button></div></div></article>';
+}
+let PLA = lsGet('planoAberto', '');
+function vPlano() {
+  const p = planoPorId(PLA);
+  if (!p) return abasSemana('planos') + '<div class="empty">Esse plano não existe mais. <a href="#planos">Ver meus planos</a></div>';
+  return abasSemana('planos') + '<div class="sum"><div><a class="lk" href="#planos">← Meus planos</a><h3 class="plnome">' + esc(p.nome) + '</h3>' + tagsHtml(p.cat) + '</div>' +
+    '<div class="row" style="gap:6px"><button class="btn" data-ced="plano|' + esc(p.id) + '">Editar nome e etiquetas</button></div></div>' + corpoDaLista(p.aulas, p.id);
+}
+
+// ---- aba "Coletâneas": playlists de trechos ----
+function itensDaColet(c) { return c.itens.map(dicaPorId).filter(Boolean); }
+function duracaoTrechos(ds) { return ds.reduce((s, d) => { const t = trechoDaDica(d); return s + (t && t.r.ts != null && t.r.fim != null ? t.r.fim - t.r.ts : 0); }, 0); }
+function vColetaneas() {
+  const lista = S.colet.filter((c) => passaCat(c.cat, FCO)).sort((a, b) => (b.mt || 0) - (a.mt || 0));
+  let h = abasSemana('coletaneas') + '<div class="sum"><div><b>' + S.colet.length + (S.colet.length === 1 ? ' coletânea' : ' coletâneas') + '</b> <span class="note">playlists de trechos: dicas, drills solo e em dupla, para rever em sequência</span></div><button class="btn primary" data-cnovo="colet">+ Nova coletânea</button></div>';
+  if (!S.colet.length) return h + '<div class="empty">Nenhuma coletânea ainda. Toque em <b>+ Nova coletânea</b>. Para pôr um trecho nela: em qualquer dica ou drill (Dicas, Dicas importantes, Testado no treino), toque em <b>📚 + Coletânea</b>; ou marque a coletânea na própria <b>Nova dica</b>, ao salvar um trecho de aula.</div>';
+  h += filtroEtiquetas(S.colet, FCO, 'data-fco', 'coletâneas');
+  if (!lista.length) return h + '<div class="empty">Nenhuma coletânea com essas etiquetas. <button class="btn quiet" data-fco="limpar:1">Mostrar todas</button></div>';
+  return h + '<div class="pllista">' + lista.map(cartaoColet).join('') + '</div>';
+}
+function cartaoColet(c) {
+  const ds = itensDaColet(c), seg = duracaoTrechos(ds);
+  const capa = ds.map(trechoDaDica).filter(Boolean).slice(0, 4).map((t) => '<span class="rthumb">' + fundoMini(t.x) + '</span>').join('') || '<span class="rthumb plvazio">📚</span>';
+  const kinds = {}; ds.forEach((d) => { kinds[d.k] = (kinds[d.k] || 0) + 1; });
+  return '<article class="plcard"><a class="plcapa" href="#coletanea" data-coabre="' + esc(c.id) + '" aria-label="Abrir a coletânea ' + esc(c.nome) + '">' + capa + '<span class="pln">' + ds.length + '</span></a>' +
+    '<div class="pltx"><a class="pltit" href="#coletanea" data-coabre="' + esc(c.id) + '">' + esc(c.nome) + '</a>' +
+    '<div class="note">' + unidade('colet', ds.length) + (seg ? ' · ' + tempo(seg) + ' de vídeo' : '') + (ds.length ? ' · ' + Object.keys(kinds).map((k) => kinds[k] + ' ' + KINDL[k].toLowerCase()).join(', ') : '') + '</div>' +
+    (tagsHtml(c.cat) || '<div class="note">Sem etiquetas</div>') +
+    '<div class="row impacts">' + (ds.some((d) => trechoDaDica(d)) && LOCAL ? '<button class="btn primary" data-coplay="' + esc(c.id) + '|0">▶ Assistir em sequência</button>' : '') +
+    '<button class="btn" data-coabre="' + esc(c.id) + '">Abrir</button><button class="btn quiet" data-ced="colet|' + esc(c.id) + '">Editar</button></div></div></article>';
+}
+let COA = lsGet('coletAberta', '');
+function vColetanea() {
+  const c = coletPorId(COA);
+  if (!c) return abasSemana('coletaneas') + '<div class="empty">Essa coletânea não existe mais. <a href="#coletaneas">Ver coletâneas</a></div>';
+  const ds = itensDaColet(c), seg = duracaoTrechos(ds);
+  let h = abasSemana('coletaneas') + '<div class="sum"><div><a class="lk" href="#coletaneas">← Coletâneas</a><h3 class="plnome">' + esc(c.nome) + '</h3>' + tagsHtml(c.cat) +
+    '<div class="note">' + unidade('colet', ds.length) + (seg ? ' · ' + tempo(seg) + ' de vídeo' : '') + '</div></div>' +
+    '<div class="row" style="gap:6px">' + (ds.some((d) => trechoDaDica(d)) && LOCAL ? '<button class="btn primary" data-coplay="' + esc(c.id) + '|0">▶ Assistir em sequência</button>' : '') +
+    '<button class="btn" data-ced="colet|' + esc(c.id) + '">Editar nome e etiquetas</button></div></div>';
+  if (!ds.length) return h + '<div class="empty">Esta coletânea ainda não tem trechos. Em qualquer dica ou drill, toque em <b>📚 + Coletânea</b> e escolha esta.</div>';
+  return h + '<ol class="implist colist">' + ds.map((d, i) => itemColet(c, d, i, ds.length)).join('') + '</ol>';
+}
+function itemColet(c, d, i, n) {
+  const t = trechoDaDica(d), ri = t ? d.refs.indexOf(t.r) : -1;
+  let thumb = '<span class="rthumb impvazio" aria-hidden="true">📚</span>', video = '';
+  if (t) { const pv = previa(t.r, t.x, 'co|' + c.id + '|' + d.id); thumb = pv.botao; video = pv.video; }
+  else if (d.yt.length) thumb = '<a class="ytmini" href="' + esc(urlYoutube(d.yt[0])) + '" target="_blank" rel="noopener" title="Abrir no YouTube"><img src="https://i.ytimg.com/vi/' + esc(d.yt[0].v) + '/mqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span></a>';
+  const linhas = d.faca.split('\n'), meta = (d.k !== 'dica' ? [KINDL[d.k]] : []).concat(d.imp ? ['📌 Importante'] : [], d.pos.map((k) => rotulo('pos', k)), d.fase ? [FASES[d.fase]] : []);
+  const ver = t && LOCAL && tocaNoNavegador(t.x) ? '<button class="btn quiet" data-coplay="' + esc(c.id) + '|' + i + '">▶ Daqui em diante</button>' : t && LOCAL ? '<button class="btn quiet" data-da="abrir" data-ref="' + ri + '">Abrir o vídeo</button>' : '';
+  return '<li class="impit" data-dica="' + esc(d.id) + '">' + thumb + '<div class="imptx"><b><span class="conum">' + (i + 1) + '.</span> ' + esc(linhas[0]) + '</b>' +
+    (meta.length ? '<div class="impmeta">' + meta.map((m) => '<span class="tag">' + esc(m) + '</span>').join('') + '</div>' : '') +
+    (t ? '<div class="note">' + (t.r.ts != null ? '<b>▶ ' + trechoTxt(t.r) + '</b> · ' : '') + esc(t.x.t) + ' · ' + esc(t.x.c) + '</div>' : '') +
+    '<div class="row impacts">' + ver + '<button class="btn quiet" data-da="ed">Editar</button>' +
+    '<button class="btn quiet" data-comove="' + i + '|-1"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button><button class="btn quiet" data-comove="' + i + '|1"' + (i < n - 1 ? '' : ' disabled') + ' aria-label="Descer">↓</button>' +
+    '<button class="btn quiet" data-cotira="' + esc(d.id) + '">Tirar da coletânea</button></div></div>' + video + '</li>';
+}
+// ---- assistir a coletânea em sequência: um trecho depois do outro no player ----
+function tocarColetanea(cid, i) {
+  const c = coletPorId(cid); if (!c) return;
+  const seq = itensDaColet(c).map((d) => ({ d, t: trechoDaDica(d) })).filter((o) => o.t && tocaNoNavegador(o.t.x));
+  if (!seq.length) return toast('Nenhum trecho desta coletânea abre no player (só no VLC).');
+  const todos = itensDaColet(c), alvo = todos[i];
+  let j = alvo ? seq.findIndex((o) => o.d.id === alvo.id) : 0; if (j < 0) j = 0;
+  tocarItemSeq({ cid, nome: c.nome, seq, j });
+}
+function tocarItemSeq(Q) {
+  const o = Q.seq[Q.j]; if (!o) return;
+  if (PL) fecharPlayer();
+  abrirPlayer(o.t.x.id, null, o.t.r.ts != null ? o.t.r.ts : undefined);
+  if (!PL) return;
+  PL.seq = Q;
+  const head = document.querySelector('#player .phead');
+  if (head) head.insertAdjacentHTML('afterend', '<div class="coseq"><span>📚 <b>' + esc(Q.nome) + '</b> · trecho ' + (Q.j + 1) + ' de ' + Q.seq.length + ': ' + esc(curto(o.d)) + (o.t.r.ts != null ? ' <span class="note">(' + trechoTxt(o.t.r) + ')</span>' : '') + '</span>' +
+    '<span class="row" style="gap:6px"><button class="btn quiet" data-pl="seqant"' + (Q.j ? '' : ' disabled') + '>⏮ Anterior</button><button class="btn quiet" data-pl="seqprox"' + (Q.j < Q.seq.length - 1 ? '' : ' disabled') + '>Próximo ⏭</button></span></div>');
+  const v = document.getElementById('plv'); if (!v) return;
+  const fim = o.t.r.fim;
+  const passar = () => { if (!PL || PL.seq !== Q) return; if (Q.j < Q.seq.length - 1) { tocarItemSeq(Object.assign({}, Q, { j: Q.j + 1 })); } else { v.pause(); toast('Fim da coletânea "' + Q.nome + '"'); } };
+  if (fim != null) v.addEventListener('timeupdate', function ver() { if (v.currentTime >= fim) { v.removeEventListener('timeupdate', ver); passar(); } });
+  v.addEventListener('ended', passar);
+}
+
+// ---- editor de plano ou coletânea (nome + etiquetas do filtro) ----
+let PE = null; // { tipo, id, nome, cat, ids }
+function abrirEditorPlano(id, ids, tipo) {
+  tipo = tipo || 'plano';
+  const p = id && porIdC(tipo, id);
+  PE = p ? { tipo, id: p.id, nome: p.nome, cat: JSON.parse(JSON.stringify(p.cat)), ids: null } : { tipo, id: '', nome: '', cat: catDoFoco(), ids: ids || [] };
+  desenharEditorPlano();
+}
+function desenharEditorPlano() {
+  let el = document.getElementById('pledit');
+  if (!PE) { if (el) el.remove(); if (!PL && !DI && !ED) document.body.classList.remove('travado'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'pledit'; el.className = 'pledit'; document.body.appendChild(el); }
+  const k = KC[PE.tipo], c = PE.cat, chip = (campo, kk, nome, on) => '<button type="button" class="chip" data-pe="' + campo + ':' + kk + '" aria-pressed="' + on + '">' + esc(nome) + '</button>';
+  let pos = '';
+  GRUPOS.forEach(([, ks]) => { const vis = ks.filter((kk) => POSL[kk]); if (vis.length) pos += (pos ? '<span class="sep" aria-hidden="true"></span>' : '') + vis.map((kk) => chip('pos', kk, POSL[kk], c.pos.indexOf(kk) >= 0)).join(''); });
+  el.innerHTML = '<div class="plsheet" role="dialog" aria-modal="true" aria-labelledby="petit"><h3 id="petit">' + (PE.id ? 'Editar ' + k.um : (k.o === 'a' ? 'Nova ' : 'Novo ') + k.um) + '</h3>' +
+    '<label class="label" for="penome">Nome</label><input id="penome" class="campo" maxlength="60" value="' + esc(PE.nome) + '" placeholder="Ex.: ' + k.ex + '">' +
+    '<p class="note">Etiquetas (as mesmas do filtro). Servem para achar ' + k.o + ' ' + k.um + ' depois.</p>' +
+    '<div class="label">Jogo</div><div class="chips wrapdesk">' + Object.keys(JOGOS).map((kk) => chip('jogo', kk, JOGOS[kk], c.jogo === kk)).join('') + '</div>' +
+    '<div class="label">Posição</div><div class="chips wrapdesk">' + pos + '</div>' +
+    '<div class="label">Fase</div><div class="chips wrapdesk">' + Object.keys(FASES).map((kk) => chip('fase', kk, FASES[kk], c.fase === kk)).join('') + '</div>' +
+    '<div class="label">Tipo de objetivo</div><div class="chips wrapdesk">' + Object.keys(todos('tipo')).map((kk) => chip('tipos', kk, rotulo('tipo', kk), c.tipos.indexOf(kk) >= 0)).join('') + '</div>' +
+    '<div class="label">Modalidade</div><div class="chips wrapdesk">' + chip('mod', 'kimono', 'Só kimono', c.mod === 'kimono') + chip('mod', 'nogi', 'Só NO GI', c.mod === 'nogi') + '</div>' +
+    '<p class="note" id="pemsg"></p><div class="row" style="gap:8px;margin-top:10px"><button type="button" class="btn primary" data-pea="salvar">Salvar</button><button type="button" class="btn" data-pea="cancelar">Cancelar</button>' +
+    (PE.id ? '<button type="button" class="btn quiet danger" data-pea="apagar" style="margin-left:auto">' + (PE.apagar ? 'Toque de novo para apagar' : 'Apagar ' + k.um) + '</button>' : '') + '</div></div>';
+  document.body.classList.add('travado');
+}
+document.addEventListener('click', (e) => {
+  const el = document.getElementById('pledit'); if (!el || !PE) return;
+  if (e.target === el) { PE = null; return desenharEditorPlano(); }
+  const b = e.target.closest('[data-pe],[data-pea]'); if (!b || !el.contains(b)) return;
+  PE.nome = document.getElementById('penome').value;
+  if (b.dataset.pe) {
+    const [campo, kk] = b.dataset.pe.split(':'), c = PE.cat;
+    if (campo === 'pos' || campo === 'tipos') { const i = c[campo].indexOf(kk); if (i >= 0) c[campo].splice(i, 1); else c[campo].push(kk); }
+    else c[campo] = c[campo] === kk ? '' : kk;
+    return desenharEditorPlano();
+  }
+  const a = b.dataset.pea, tipo = PE.tipo, k = KC[tipo];
+  if (a === 'cancelar') { PE = null; return desenharEditorPlano(); }
+  if (a === 'apagar') {
+    if (!PE.apagar) { PE.apagar = true; return desenharEditorPlano(); }
+    const p = porIdC(tipo, PE.id), arr = k.lista(); arr.splice(arr.indexOf(p), 1); PE = null; desenharEditorPlano(); salvar();
+    toast((tipo === 'colet' ? 'Coletânea "' : 'Plano "') + (p ? p.nome : '') + '" apagad' + k.o + (tipo === 'colet' ? ' (os trechos continuam em Dicas)' : ' (as aulas continuam na biblioteca)'));
+    if (tab === k.aberta) location.hash = '#' + k.abas; else render(); return;
+  }
+  if (a === 'salvar') {
+    const nome = PE.nome.trim(); if (!nome) { document.getElementById('pemsg').textContent = 'Escreva um nome.'; return document.getElementById('penome').focus(); }
+    let p = PE.id && porIdC(tipo, PE.id);
+    if (p) { p.nome = nome.slice(0, 60); p.cat = normCatPlano(PE.cat); p.mt = Date.now(); toast('Salvo'); }
+    else { p = { id: novoIdC(tipo), nome: nome.slice(0, 60), [k.campo]: PE.ids.slice(), cat: normCatPlano(PE.cat), criado: hoje(), mt: Date.now() }; k.lista().push(p); toast((tipo === 'colet' ? 'Coletânea "' : 'Plano "') + p.nome + '" criad' + k.o); }
+    PE = null; desenharEditorPlano(); salvar(); render();
+  }
+});
+document.addEventListener('keydown', (e) => { if (PE && e.key === 'Escape') { e.stopPropagation(); PE = null; desenharEditorPlano(); } }, true);
+
 async function copiar(txt, btn) {
   try { await navigator.clipboard.writeText(txt); toast('Copiado'); }
   catch (e) { const r = document.createRange(); const el = btn && btn.closest('details') && btn.closest('details').querySelector('.path'); if (el) { r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } toast('Selecionei o texto; use Ctrl+C para copiar.'); }
@@ -2193,12 +2752,12 @@ document.getElementById('main').addEventListener('click', (e) => {
   const cm = t.closest('[data-curmais]');
   if (cm) { const id = cm.dataset.curmais; CUR_LIM[id] = (CUR_LIM[id] || 6) + 30; return render(); }
   const cos = t.closest('[data-curoutsem]');
-  if (cos) { let n = 0; outrasDoCurriculo(cos.dataset.curoutsem).forEach((x) => { if (!S.prog[x.id] && S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } }); salvar(); render(); return toast(n ? n + ' aulas entraram na semana' : 'Essas aulas já estavam na semana ou vistas'); }
+  if (cos) return abrirMenuPlano(outrasDoCurriculo(cos.dataset.curoutsem).filter((x) => !S.prog[x.id]).map((x) => x.id), cos);
   const ca = t.closest('[data-curarea]');
   if (ca) {
-    const a = CURRICULO.areas.find((z) => z.id === ca.dataset.curarea), mapa = aulasDoCurriculo(); let n = 0;
-    a.itens.forEach((it) => (mapa.get(it.id) || []).forEach((x) => { if (!S.prog[x.id] && S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } }));
-    salvar(); render(); return toast(n + ' aulas de ' + a.nome.toLowerCase() + ' entraram na semana');
+    const a = CURRICULO.areas.find((z) => z.id === ca.dataset.curarea), mapa = aulasDoCurriculo(), ids = [];
+    a.itens.forEach((it) => (mapa.get(it.id) || []).forEach((x) => { if (!S.prog[x.id]) ids.push(x.id); }));
+    return abrirMenuPlano(ids, ca);
   }
   // Testado no treino (categorias e filtros; os botões do cartão da dica seguem abaixo, em Dicas)
   if (tab === 'testado' && cliqueTestado(t)) return;
@@ -2206,22 +2765,36 @@ document.getElementById('main').addEventListener('click', (e) => {
   const da = t.closest('[data-da]');
   if (da) {
     const d = S.dicas.find((x) => x.id === da.closest('[data-dica]').dataset.dica); if (!d) return;
-    if (da.dataset.da === 'star') { d.star = !d.star; if (d.star && !d.prox) d.prox = hoje(); salvar(); return render(); }
+    if (da.dataset.da === 'star') { d.star = !d.star; d.mt = Date.now(); if (d.star && !d.prox) d.prox = hoje(); salvar(); return render(); }
     if (da.dataset.da === 'ed') return abrirDica(d.id);
     if (da.dataset.da === 'abrir') { const r = d.refs[+da.dataset.ref || 0]; return r ? chamarLocal('/api/abrir', r.aula, r.ts, r.fim) : undefined; }
     if (da.dataset.da === 'prox') return abrirDica(null, null, d.id);
-    if (da.dataset.da === 'sei') { d.sei = !d.sei; salvar(); toast(d.sei ? 'Marcado: já sei fazer' : 'Desmarcado'); return render(); }
+    if (da.dataset.da === 'sei') { d.sei = !d.sei; d.mt = Date.now(); salvar(); toast(d.sei ? 'Marcado: já sei fazer' : 'Desmarcado'); return render(); }
   }
   const pvb = t.closest('[data-prev]');
   if (pvb) { const k = pvb.dataset.prev; if (PREV.has(k)) PREV.delete(k); else PREV.add(k); return render(); }
+  const iv = t.closest('[data-impver]');
+  if (iv) { const [id, ts] = iv.dataset.impver.split('|'); return abrirPlayer(id, iv, ts === '' ? undefined : +ts); }
   const vai = t.closest('[data-vai]');
   if (vai) return irParaDica(vai.dataset.vai);
   const dv = t.closest('[data-dvis]');
   if (dv) { FD.vista = dv.dataset.dvis; return render(); }
   const dc = t.closest('[data-dcol]');
   if (dc) { FD.col = dc.dataset.dcol; lsSet('dicasCol', FD.col); return render(); }
-  if (t.id === 'dnova') return abrirDica(null, null);
+  if (t.id === 'dnova') { abrirDica(null, null); if (tab === 'importantes') { DI.imp = true; redesenharDica(); } return; } // nova dica aberta em "Dicas importantes" já vem marcada
   if (t.id === 'tnovo') return abrirDica(null, null, null, true);
+  const pr = t.closest('[data-pres]');
+  if (pr) { const d = pr.dataset.pres; if (d in S.pres) delete S.pres[d]; else S.pres[d] = ultimoTempo(); salvar(); return render(); }
+  const pdd = t.closest('[data-presd]');
+  if (pdd) { const d = pdd.dataset.presd; if (!(d in S.pres)) { S.pres[d] = ultimoTempo(); salvar(); } presSel = d; return render(); }
+  const pvs = t.closest('[data-presvista]');
+  if (pvs) { presVista = pvs.dataset.presvista; lsSet('presVista', presVista); return render(); }
+  const pir = t.closest('[data-presir]');
+  if (pir) { const [a, m] = pir.dataset.presir.split('-').map(Number), hj = hoje(); presVista = 'mes'; lsSet('presVista', presVista); presMes = (a - +hj.slice(0, 4)) * 12 + m - +hj.slice(5, 7); presSel = ''; return render(); }
+  const pms = t.closest('[data-presmes]');
+  if (pms) { const k = +pms.dataset.presmes; presMes = k ? Math.min(0, presMes + k) : 0; presSel = ''; return render(); }
+  const pss = t.closest('[data-presem]');
+  if (pss) { const k = +pss.dataset.presem; presSem = k ? Math.min(0, presSem + k) : 0; return render(); }
   if (t.id === 'verfav') { F.hide = false; return abrirFoco({ fav: true }); }
   if (t.id === 'drev' || t.id === 'drevall') {
     const fila = (t.id === 'drev' ? dicasHoje() : S.dicas.filter((d) => d.star)).sort((p, q) => p.cx - q.cx).map((d) => d.id);
@@ -2237,9 +2810,10 @@ document.getElementById('main').addEventListener('click', (e) => {
   }
   const dso = t.closest('[data-dso]');
   if (dso) { FD.so = dso.dataset.dso; return render(); }
-  if (t.id === 'dtodas') { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); return render(); }
+  if (t.id === 'dtodas') { Object.assign(FD, { so: 'todas', pos: '', obj: '', k: '', tec: '' }); limparFT(); return render(); }
+  if (cliqueFT(t)) return;
   const dp = t.closest('[data-dicaspos]');
-  if (dp) { FD.pos = dp.dataset.dicaspos; FD.so = 'todas'; REV = null; location.hash = '#dicas'; return; }
+  if (dp) { limparFT(); if (dp.dataset.dicaspos && dp.dataset.dicaspos !== '-') FT.pos = dp.dataset.dicaspos; salvarFT(); FD.so = 'todas'; REV = null; location.hash = '#dicas'; return; }
   // Cursos
   const ac = t.closest('[data-abrecurso]');
   if (ac) { e.preventDefault(); return abrirCurso(ac.dataset.abrecurso); }
@@ -2249,9 +2823,7 @@ document.getElementById('main').addEventListener('click', (e) => {
   const co = t.closest('[data-cord]');
   if (co) { ordemCursos = co.dataset.cord; lsSet('ordemCursos', ordemCursos); return render(); }
   if (t.id === 'curadd') {
-    let n = 0;
-    L.filter((x) => x.c === CUR).sort(ordemDaPasta).forEach((x) => { if (!S.prog[x.id] && S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
-    salvar(); render(); return toast(n + ' aulas do curso entraram na semana');
+    return abrirMenuPlano(L.filter((x) => x.c === CUR && !S.prog[x.id]).sort(ordemDaPasta).map((x) => x.id), t);
   }
   const c = t.closest('.chip');
   if (c && c.dataset.pos) { F.pos = c.dataset.pos; F.lim = 60; salvarFiltro(); return render(); }
@@ -2283,26 +2855,44 @@ document.getElementById('main').addEventListener('click', (e) => {
   if (t.dataset.more) { F.lim += 100; return renderRes(); }
   if (t.dataset.maiset) { const [i, pk] = t.dataset.maiset.split('|'); const k = (pk || '') + i; LIM_ETAPA[k] = (LIM_ETAPA[k] || 12) + 50; return renderRes(); }
   if (t.dataset.addpos) {
-    const p = t.dataset.addpos; let n = 0;
-    ordenarPorEtapa(filtrar(false).filter((x) => posDe(x).indexOf(p) >= 0)).forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
-    salvar(); render(); return toast(n ? n + ' aulas de ' + (POSL[p] || p).toLowerCase() + ' entraram na semana' : 'Essas aulas já estavam na semana');
+    const p = t.dataset.addpos;
+    return abrirMenuPlano(ordenarPorEtapa(filtrar(false).filter((x) => posDe(x).indexOf(p) >= 0)).map((x) => x.id), t);
   }
   if (t.dataset.addetapa) {
-    const [i0, p] = t.dataset.addetapa.split('|'), i = +i0; let n = 0;
-    ordenarPorEtapa(filtrar(false)).filter((x) => etapaDe(x) === i && (!p || posDe(x).indexOf(p) >= 0)).forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
-    salvar(); render(); return toast(n ? n + ' aulas de ' + ETAPAS[i][0].toLowerCase() + (p ? ' (' + (POSL[p] || p).toLowerCase() + ')' : '') + ' entraram na semana' : 'Essas aulas já estavam na semana');
+    const [i0, p] = t.dataset.addetapa.split('|'), i = +i0;
+    return abrirMenuPlano(ordenarPorEtapa(filtrar(false)).filter((x) => etapaDe(x) === i && (!p || posDe(x).indexOf(p) >= 0)).map((x) => x.id), t);
   }
   if (t.id === 'maisat') { F.limAt = 9999; return render(); }
   if (t.id === 'addall') {
-    const a = (F.vista === 'etapas' ? ordenarPorEtapa(filtrar(false)) : F.vista === 'posetapa' ? ordenarPorPosEtapa(filtrar(false)) : ordenar(filtrar(false))).slice(0, LIM_SEMANA); let n = 0;
-    a.forEach((x) => { if (S.queue.indexOf(x.id) < 0) { S.queue.push(x.id); n++; } });
-    salvar(); render(); return toast(n ? n + ' aulas entraram na semana' : 'Essas aulas já estavam na semana');
+    const a = (F.vista === 'etapas' ? ordenarPorEtapa(filtrar(false)) : F.vista === 'posetapa' ? ordenarPorPosEtapa(filtrar(false)) : ordenar(filtrar(false))).slice(0, LIM_SEMANA);
+    return abrirMenuPlano(a.map((x) => x.id), t);
   }
-  if (t.id === 'clrdone') { S.queue = S.queue.filter((id) => !S.prog[id]); salvar(); return render(); }
+  if (t.id === 'clrdone') { const l = listaAberta(); if (l) { const f = l.filter((id) => !S.prog[id]); l.length = 0; l.push(...f); tocouPlano(pidAberto()); salvar(); } return render(); }
   if (t.id === 'clrall') {
-    if (Date.now() - confirmaLimpar > 4000) { confirmaLimpar = Date.now(); t.textContent = 'Toque de novo para limpar ' + S.queue.length + ' aulas'; return; }
-    S.queue = []; confirmaLimpar = 0; salvar(); render(); return toast('Fila limpa');
+    const l = listaAberta(); if (!l) return;
+    if (Date.now() - confirmaLimpar > 4000) { confirmaLimpar = Date.now(); t.textContent = 'Toque de novo para tirar ' + l.length + ' aulas'; return; }
+    l.length = 0; tocouPlano(pidAberto()); confirmaLimpar = 0; salvar(); render(); return toast(pidAberto() ? 'Plano esvaziado' : 'Fila limpa');
   }
+  const tpl = t.closest('[data-tirapl]');
+  if (tpl) { const l = listaAberta(), i = l ? l.indexOf(tpl.dataset.tirapl) : -1; if (i >= 0) { l.splice(i, 1); tocouPlano(pidAberto()); salvar(); render(); toast('Saiu de "' + nomeDoPlano(pidAberto()) + '"'); } return; }
+  const pab = t.closest('[data-plabre]');
+  if (pab) { e.preventDefault(); PLA = pab.dataset.plabre; lsSet('planoAberto', PLA); if (location.hash === '#plano') render(); else location.hash = '#plano'; return; }
+  const ced = t.closest('[data-ced]');
+  if (ced) { const [tp, id] = ced.dataset.ced.split('|'); return abrirEditorPlano(id, null, tp); }
+  const cnv = t.closest('[data-cnovo]');
+  if (cnv) return abrirEditorPlano(null, null, cnv.dataset.cnovo);
+  const coab = t.closest('[data-coabre]');
+  if (coab) { e.preventDefault(); COA = coab.dataset.coabre; lsSet('coletAberta', COA); if (location.hash === '#coletanea') render(); else location.hash = '#coletanea'; return; }
+  const cpl = t.closest('[data-coplay]');
+  if (cpl) { const [cid, i] = cpl.dataset.coplay.split('|'); return tocarColetanea(cid, +i || 0); }
+  const cmv = t.closest('[data-comove]');
+  if (cmv) { const c = coletPorId(COA); if (!c) return; const vivos = c.itens.filter((id) => dicaPorId(id)); const [i0, dlt] = cmv.dataset.comove.split('|').map(Number), j = i0 + dlt; if (j < 0 || j >= vivos.length) return; [vivos[i0], vivos[j]] = [vivos[j], vivos[i0]]; c.itens = vivos; c.mt = Date.now(); salvar(); return render(); }
+  const ctr = t.closest('[data-cotira]');
+  if (ctr) { const c = coletPorId(COA); if (!c) return; c.itens = c.itens.filter((id) => id !== ctr.dataset.cotira); c.mt = Date.now(); salvar(); render(); return toast('Saiu de "' + c.nome + '" (continua em Dicas)'); }
+  const fcb = t.closest('[data-fco]');
+  if (fcb) { const [k, v] = fcb.dataset.fco.split(':'); if (k === 'limpar') Object.assign(FCO, { jogo: '', pos: '', fase: '', tipo: '', mod: '' }); else FCO[k] = v; lsSet('filtroColet', FCO); return render(); }
+  const fpb = t.closest('[data-fp]');
+  if (fpb) { const [k, v] = fpb.dataset.fp.split(':'); if (k === 'limpar') Object.assign(FP, { jogo: '', pos: '', fase: '', tipo: '', mod: '' }); else FP[k] = v; lsSet('filtroPlanos', FP); return render(); }
   if (t.id === 'cfa') {
     const cc = document.getElementById('cfc').value, ff = document.getElementById('cff').value;
     S.cf[cc] = ff; salvar(); rebuild(); render(); return toast('Faixa do curso alterada');
@@ -2333,10 +2923,10 @@ document.getElementById('main').addEventListener('click', (e) => {
   const b = t.closest('[data-a]'); if (!b) return;
   const art = b.closest('.card'); const id = art && art.dataset.id; const a = b.dataset.a;
   if (a === 'ck') { marcarVista(id); render(); }
-  else if (a === 'q') { alternarFila(id); render(); }
+  else if (a === 'q') { if (MP && MP.anchor === b) fecharMenuPlano(); else abrirMenuPlano([id], b); }
   else if (a === 'fav') { alternarFav(id); render(); }
-  else if (a === 'qeq') { alternarFila(b.dataset.eq); render(); }
-  else if (a === 'troca') { const i = S.queue.indexOf(id); if (i >= 0) { if (S.queue.indexOf(b.dataset.eq) >= 0) S.queue.splice(i, 1); else S.queue[i] = b.dataset.eq; } salvar(); render(); toast('Aula trocada na semana'); }
+  else if (a === 'qeq') abrirMenuPlano([b.dataset.eq], b);
+  else if (a === 'troca') { const l = listaAberta() || S.queue, i = l.indexOf(id); if (i >= 0) { if (l.indexOf(b.dataset.eq) >= 0) l.splice(i, 1); else l[i] = b.dataset.eq; } tocouPlano(pidAberto()); salvar(); render(); toast('Aula trocada no plano'); }
   else if (a === 'ed') abrirEdicao(id);
   else if (a === 'dica') abrirDica(null, id);
   else if (a === 'copiar') copiar(BYID.get(id).path, b);
@@ -2346,10 +2936,10 @@ document.getElementById('main').addEventListener('click', (e) => {
 });
 document.getElementById('main').addEventListener('change', (e) => {
   const id = e.target.id;
-  if (id === 'dpos') { FD.pos = e.target.value; return render(); }
-  if (id === 'dobj') { FD.obj = e.target.value; return render(); }
+  if (id === 'fttec' || id === 'ftcon') { FT[id === 'fttec' ? 'tec' : 'con'] = e.target.value; salvarFT(); return render(); }
+  if (id === 'ftnov') { FT.novas = e.target.checked; salvarFT(); return render(); }
+  if (e.target.dataset.prestempo) { const d = e.target.dataset.prestempo; S.pres[d] = +e.target.value || 0; salvar(); render(); return toast(S.pres[d] ? 'Treino de ' + minTxt(S.pres[d]) + ' anotado' : 'Tempo apagado'); }
   if (id === 'dk') { FD.k = e.target.value; return render(); }
-  if (id === 'dtec') { FD.tec = e.target.value; return render(); }
   if (id === 'curfx' && CUR) { S.cf[CUR] = e.target.value; salvar(); rebuild(); render(); return toast('Faixa do curso alterada'); }
   if (id === 'fout') F.outras = e.target.checked;
   else if (id === 'fhide') F.hide = e.target.checked;
@@ -2448,8 +3038,8 @@ function abrirPlayer(id, volta, ts) {
   el.innerHTML = '<div class="pbox comlado" role="dialog" aria-modal="true" aria-labelledby="pltit"><div class="pmain">' +
     '<div class="phead"><div><b id="pltit">' + esc(x.t) + '</b><span class="note">' + esc(x.c) + '</span></div><button class="btn" data-pl="fechar" aria-label="Fechar o vídeo">Fechar ✕</button></div>' +
     '<video id="plv" controls autoplay playsinline src="/video?id=' + encodeURIComponent(id) + '#t=' + (ts != null ? ts : (x.ini || 0)) + '"></video>' +
-    '<div class="row pacts"><button class="btn" data-pl="ini">Marcar início</button><button class="btn" data-pl="fim">Marcar fim</button><span class="note" id="plmarca">Marque o trecho para salvar como dica.</span></div>' +
-    '<div class="row pacts">' + botaoSemana(id, 'btn') + '<button class="btn" data-pl="fav" aria-pressed="' + !!S.fav[id] + '">' + (S.fav[id] ? '★ Favorita' : '☆ Favoritar') + '</button><button class="btn primary" data-pl="dica">+ Dica ao lado</button><button class="btn" data-pl="vlc">Continuar no VLC</button></div>' +
+    '<div class="row pacts"><button class="btn" data-pl="ini">Marcar início</button><button class="btn" data-pl="fim">Marcar fim</button><button class="btn" data-pl="maistr" id="plmais" hidden title="Guarda o trecho marcado e começa outro desta aula, na mesma dica">+ Outro trecho</button><span class="note" id="plmarca">Marque o trecho para salvar como dica.</span></div>' +
+    '<div class="row pacts">' + botaoSemana(id, 'btn') + botaoVistaPlayer(id) + '<button class="btn" data-pl="fav" aria-pressed="' + !!S.fav[id] + '">' + (S.fav[id] ? '★ Favorita' : '☆ Favoritar') + '</button><button class="btn primary" data-pl="dica">+ Dica ao lado</button><button class="btn" data-pl="vlc">Continuar no VLC</button></div>' +
     (x.desc ? '<details class="desc pdesc" open><summary>Descrição</summary><p>' + esc(x.desc) + '</p></details>' : '') +
     '</div>' + ladoDoPlayer(x) +
     '<div class="pside" id="plside"></div></div>';
@@ -2457,11 +3047,14 @@ function abrirPlayer(id, volta, ts) {
   el.querySelector('[data-pl="fechar"]').focus();
   carregarTranscricao(id);
 }
+// botão "Já assisti" do player: marca/desmarca a aula como vista sem fechar o vídeo
+function botaoVistaPlayer(id) { const v = S.prog[id]; return '<button class="btn" data-pl="vista" aria-pressed="' + !!v + '" title="' + (v ? 'Toque para desmarcar' : 'Marcar esta aula como vista') + '">' + (v ? '✓ Vista em ' + dataBR(v) : '✓ Já assisti') + '</button>'; }
 // ---- coluna ao lado do vídeo: Transcrição (do que o professor fala) e Descrição (dados/descricoes.json) ----
 function ladoDoPlayer(x) {
   return '<aside class="plado" aria-label="Transcrição e descrição da aula"><div class="ptabs" role="tablist">' +
     '<button role="tab" data-plt="tr" aria-selected="true">Transcrição</button>' +
-    (x.desc ? '<button role="tab" data-plt="desc" aria-selected="false">Descrição</button>' : '') + '</div>' +
+    (x.desc ? '<button role="tab" data-plt="desc" aria-selected="false">Descrição</button>' : '') +
+    '</div>' +
     '<div class="ptab" id="pltr" role="tabpanel"><p class="note">Carregando a transcrição...</p></div>' +
     (x.desc ? '<div class="ptab" id="pldesc" role="tabpanel" hidden><p class="pdtx">' + esc(x.desc) + '</p></div>' : '') + '</aside>';
 }
@@ -2536,6 +3129,7 @@ function abrirDicaNoPlayer() {
   document.getElementById('plside').appendChild(document.getElementById('sheet'));
   document.querySelector('#player .pbox').classList.add('comdica');
   DI_PL = true;
+  const bm = document.getElementById('plmais'); if (bm) bm.hidden = false;
   redesenharDica();
   document.getElementById('dfaca').focus();
 }
@@ -2543,6 +3137,7 @@ function devolverEditor() {
   document.getElementById('modal').appendChild(document.getElementById('sheet'));
   const pb = document.querySelector('#player .pbox'); if (pb) pb.classList.remove('comdica');
   DI_PL = false;
+  const bm = document.getElementById('plmais'); if (bm) bm.hidden = true;
 }
 // ---- transcrição → dica: copia o texto selecionado (ou o parágrafo inteiro) para o campo da dica em uso ----
 let CAMPO_DICA = 'dfaca'; // último campo de texto da dica em que ele escreveu (Situação, O que fazer, Por quê)
@@ -2573,8 +3168,13 @@ function transcricaoNaDica(i) {
 function marcaNaDica() {
   if (!DI_PL || !DI) return;
   lerCamposDica();
-  let r = DI.refs.find((o) => o.aula === PL.id);
-  if (!r) { r = { aula: PL.id, ts: null, fim: null }; DI.refs.push(r); }
+  let r = DI.ra != null && DI.refs[DI.ra] && DI.refs[DI.ra].aula === PL.id ? DI.refs[DI.ra] : null;
+  if (!r && !DI.novoTr) for (let i = DI.refs.length - 1; i >= 0; i--) if (DI.refs[i].aula === PL.id) { r = DI.refs[i]; break; } // o último desta aula
+  if (!r) {
+    if (DI.refs.length >= 10) { toast('No máximo 10 trechos por dica.'); return; }
+    r = { aula: PL.id, ts: null, fim: null }; DI.refs.push(r);
+  }
+  DI.novoTr = false; DI.ra = DI.refs.indexOf(r);
   if (PL.a != null) r.ts = PL.a;
   r.fim = PL.z != null && (r.ts == null || PL.z > r.ts) ? PL.z : null;
   delete r.tsTxt; delete r.fimTxt;
@@ -2601,11 +3201,22 @@ document.getElementById('player').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pl]'); if (!b || !PL) return;
   const v = document.getElementById('plv'), agora = v ? Math.floor(v.currentTime) : 0, k = b.dataset.pl;
   if (k === 'fechar') return fecharPlayer();
+  if (k === 'vista') { toast(S.prog[PL.id] ? 'Aula desmarcada' : '✓ Aula marcada como vista'); marcarVista(PL.id); b.outerHTML = botaoVistaPlayer(PL.id); render(); return; } // o aviso do Currículo (se houver) substitui este
   if (k === 'fav') { alternarFav(PL.id); const on = !!S.fav[PL.id]; b.setAttribute('aria-pressed', on); b.textContent = on ? '★ Favorita' : '☆ Favoritar'; render(); return; }
   if (k === 'ini') { PL.a = agora; if (PL.z != null && PL.z <= agora) PL.z = null; document.getElementById('plmarca').textContent = marcaTxt(); return marcaNaDica(); }
   if (k === 'fim') { if (PL.a != null && agora <= PL.a) { document.getElementById('plmarca').textContent = 'O fim tem que ser depois do início (' + tempo(PL.a) + ').'; return; } PL.z = agora; document.getElementById('plmarca').textContent = marcaTxt(); return marcaNaDica(); }
   if (k === 'vlc') { const id = PL.id; fecharPlayer(); return chamarLocal('/api/abrir', id, agora); }
   if (k === 'dica') return abrirDicaNoPlayer();
+  if (k === 'maistr') { // mais um trecho desta aula na mesma dica: o próximo "Marcar início" começa um trecho novo
+    if (!DI_PL || !DI) return;
+    lerCamposDica();
+    if (DI.refs.length >= 10) return toast('No máximo 10 trechos por dica.');
+    DI.novoTr = true; DI.ra = null; PL.a = null; PL.z = null;
+    const n = DI.refs.filter((o) => o.aula === PL.id).length + 1;
+    document.getElementById('plmarca').textContent = 'Trecho ' + n + ' desta aula: marque o início e o fim.';
+    redesenharDica(); return;
+  }
+  if ((k === 'seqprox' || k === 'seqant') && PL.seq) { const Q = PL.seq, j = Q.j + (k === 'seqprox' ? 1 : -1); if (j >= 0 && j < Q.seq.length) tocarItemSeq(Object.assign({}, Q, { j })); return; }
   if (k === 'usar') return transcricaoNaDica(+b.dataset.i);
   if (k === 'pular') { if (v) { v.currentTime = +b.dataset.t; v.play().catch(() => {}); } return; }
   if (k === 'trecho') { PL.a = +b.dataset.t; PL.z = +b.dataset.f > PL.a ? +b.dataset.f : null; document.getElementById('plmarca').textContent = marcaTxt(); toast('Trecho marcado: ' + tempo(PL.a) + (PL.z != null ? ' até ' + tempo(PL.z) : '') + '. Toque em "+ Dica ao lado" para salvar.'); return marcaNaDica(); }
@@ -2733,6 +3344,31 @@ function vCrono() {
 // em categorias que ele mesmo cria. Cada dica tem tt (dia em que entrou) e ttc (ids das categorias, de S.ttcats).
 const TT = { cat: '' }; // filtro: '' todas, '-' sem categoria, ou o id de uma categoria
 let confirmaCat = { id: '', t: 0 };
+// ---- Treinos › Dicas importantes (pedido do Carlos, 12/12): só as dicas marcadas "📌 Trecho importante", em lista, com a miniatura do trecho ----
+function vImportantes() {
+  const todas = S.dicas.filter((d) => d.imp), xs = todas.filter((d) => passaFT(d)).sort((a, b) => (a.criada < b.criada ? 1 : a.criada > b.criada ? -1 : 0));
+  let h = abasSemana('importantes') + '<div class="sum"><div><b>📌 ' + todas.length + (todas.length === 1 ? ' dica importante' : ' dicas importantes') + '</b> <span class="note">as mais novas primeiro</span></div><button class="btn primary" id="dnova">+ Nova dica</button></div>';
+  if (todas.length) h += filtroTreinos(todas);
+  if (todas.length && !xs.length) return h + '<div class="empty">Nenhuma dica importante com este filtro. <button class="btn quiet" data-ft="limpar:1">Limpar filtro</button></div>';
+  if (!xs.length) return h + '<div class="empty">Nada aqui ainda. Ao salvar uma dica (no player, em "+ Dica ao lado", ou na aba Dicas), marque <b>📌 Trecho importante</b>: ela aparece nesta lista.</div>';
+  return h + '<ul class="implist">' + xs.map(itemImportante).join('') + '</ul>';
+}
+function itemImportante(d) {
+  const i = d.refs.findIndex((r) => BYID.has(r.aula)), r = i >= 0 ? d.refs[i] : null, x = r && BYID.get(r.aula);
+  let thumb = '<span class="rthumb impvazio" aria-hidden="true">📌</span>', video = '';
+  if (x) { const pv = previa(r, x, 'imp|' + d.id + '|' + i); thumb = pv.botao; video = pv.video; }
+  else if (d.yt.length) thumb = '<a class="ytmini" href="' + esc(urlYoutube(d.yt[0])) + '" target="_blank" rel="noopener" title="Abrir no YouTube"><img src="https://i.ytimg.com/vi/' + esc(d.yt[0].v) + '/mqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span></a>';
+  const linhas = d.faca.split('\n'), resto = linhas.slice(1).join(' ').trim();
+  const meta = d.pos.map((k) => rotulo('pos', k)).concat(d.k !== 'dica' ? [KINDL[d.k]] : [], d.fase ? [FASES[d.fase]] : [], d.sei ? ['✓ Sei fazer'] : []);
+  const aula = x ? '<div class="note">' + (r.ts != null ? '<b>▶ ' + trechoTxt(r) + '</b> · ' : '') + esc(x.t) + ' · ' + esc(x.c) + '</div>' : '';
+  const ver = x && LOCAL && tocaNoNavegador(x) ? '<button class="btn quiet" data-impver="' + esc(x.id) + '|' + (r.ts != null ? r.ts : '') + '">Ver no player</button>'
+    : x && LOCAL ? '<button class="btn quiet" data-da="abrir" data-ref="' + i + '">Abrir o vídeo</button>' : '';
+  return '<li class="impit" data-dica="' + esc(d.id) + '">' + thumb + '<div class="imptx">' +
+    '<b>' + esc(linhas[0]) + '</b>' + (resto ? '<p>' + esc(resto.length > 220 ? resto.slice(0, 218) + '…' : resto) + '</p>' : '') +
+    (d.sit ? '<p class="note">Quando: ' + esc(d.sit) + '</p>' : '') +
+    (meta.length ? '<div class="impmeta">' + meta.map((m) => '<span class="tag">' + esc(m) + '</span>').join('') + '</div>' : '') + aula +
+    '<div class="row impacts">' + ver + '<button class="btn quiet" data-da="ed">Editar</button>' + botaoColet(d) + (x ? botaoSemana(x.id) : '') + '</div></div>' + video + '</li>';
+}
 function cartaoTestado() {
   const n = S.dicas.filter((d) => d.tt).length;
   return '<div class="decorar"><div><b>🥋 Testado no treino</b><p class="note">' +
@@ -2777,11 +3413,11 @@ function cliqueTestado(t) {
   const set = t.closest('[data-ttset]');
   if (set) {
     const d = dicaPorId(set.closest('[data-ttd]').dataset.ttd); if (!d) return true;
-    const i = d.ttc.indexOf(set.dataset.ttset); if (i >= 0) d.ttc.splice(i, 1); else d.ttc.push(set.dataset.ttset);
+    const i = d.ttc.indexOf(set.dataset.ttset); if (i >= 0) d.ttc.splice(i, 1); else d.ttc.push(set.dataset.ttset); d.mt = Date.now();
     salvar(); return render(), true;
   }
   const rm = t.closest('[data-ttrm]');
-  if (rm) { const d = dicaPorId(rm.closest('[data-ttd]').dataset.ttd); if (d) { d.tt = ''; salvar(); render(); toast('Saiu do Testado no treino (continua em Dicas)'); } return true; }
+  if (rm) { const d = dicaPorId(rm.closest('[data-ttd]').dataset.ttd); if (d) { d.tt = ''; d.mt = Date.now(); salvar(); render(); toast('Saiu do Testado no treino (continua em Dicas)'); } return true; }
   const ren = t.closest('[data-ttren]');
   if (ren) {
     const c = S.ttcats.find((x) => x.id === ren.dataset.ttren); if (!c) return true;
@@ -3060,17 +3696,16 @@ document.getElementById('main').addEventListener('keydown', (e) => {
   else if (e.target.dataset && e.target.dataset.crn !== undefined) { e.preventDefault(); e.target.blur(); }
 });
 
-// ---------------- Busca nos vídeos (só no PC: o servidor local procura nas transcrições) ----------------
+// ---------------- Busca rápida (seção no topo da Biblioteca IA; só no PC: o servidor local procura nas transcrições, sem IA) ----------------
 let BQ = { q: '', r: null, carregando: false, erro: '', status: null };
 let buscaOrdem = lsGet('buscaOrdem', 'rel');
-function semAcento(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
 function destacar(txt, marcas) {
   const m = new Set((marcas || []).map(semAcento));
   return String(txt).split(/([0-9A-Za-zÀ-ÖØ-öø-ÿ]+)/).map((p, i) => (i % 2 && m.has(semAcento(p)) ? '<mark>' + esc(p) + '</mark>' : esc(p))).join('');
 }
-function vBusca() {
-  let h = '<div class="sum"><div><b>Busca nos vídeos</b> <span class="note">no que os professores falam nas aulas</span></div></div>';
-  if (!LOCAL) return h + '<div class="empty">A busca nos vídeos funciona no app do PC (Abrir Tatame.bat). No celular, vem depois.</div>';
+function vBusca() { return LOCAL ? '<section id="buscarapida" class="bibrapida">' + vBuscaCorpo() + '</section>' : ''; }
+function vBuscaCorpo() {
+  let h = '<div class="sum"><div><b>Busca rápida</b><span class="note sumdesc">Para achar na hora onde o professor fala uma palavra ou técnica, sem IA.</span></div></div>';
   h += '<form id="bform" class="novo" role="search"><input type="search" class="campo" id="bq" maxlength="200" autocomplete="off" placeholder="Ex.: como travar o quadril quando ele tenta repor a guarda" value="' + esc(BQ.q) + '" aria-label="O que você procura">' +
     '<button class="btn primary" type="submit">Buscar</button></form>';
   const st = BQ.r || BQ.status;
@@ -3127,11 +3762,11 @@ async function fazerBusca(q) {
     BQ.r = r; BQ.status = { feitos: r.feitos, total: r.total };
   } catch (e) { BQ.erro = 'O servidor local não respondeu. Abra o Tatame pelo "Abrir Tatame.bat".'; }
   BQ.carregando = false;
-  if (tab === 'busca') { render(); window.scrollTo(0, 0); }
+  if (tab === 'biblioteca') { render(); const s = document.getElementById('buscarapida'); if (s) s.scrollIntoView({ block: 'start' }); }
 }
 async function statusBusca() {
   if (!LOCAL || BQ.status) return;
-  try { const r = await (await fetch('/api/busca?q=')).json(); if (r.ok) { BQ.status = { feitos: r.feitos, total: r.total }; if (tab === 'busca' && !BQ.r) render(); } } catch (e) { /* sem servidor */ }
+  try { const r = await (await fetch('/api/busca?q=')).json(); if (r.ok) { BQ.status = { feitos: r.feitos, total: r.total }; if (tab === 'biblioteca' && !BQ.r) render(); } } catch (e) { /* sem servidor */ }
 }
 document.getElementById('main').addEventListener('submit', (e) => {
   if (e.target.id !== 'bform') return;
@@ -3140,7 +3775,7 @@ document.getElementById('main').addEventListener('submit', (e) => {
   if (q) fazerBusca(q);
 });
 document.getElementById('main').addEventListener('click', (e) => {
-  if (tab !== 'busca') return;
+  if (tab !== 'biblioteca') return;
   const t = e.target;
   const ex = t.closest('[data-bex]');
   if (ex) return fazerBusca(ex.dataset.bex);
@@ -3153,7 +3788,129 @@ document.getElementById('main').addEventListener('click', (e) => {
   const d = t.closest('[data-bdica]');
   if (d) { const [id, ts, fim] = d.dataset.bdica.split('|'); abrirDica(null, id); DI.refs = [{ aula: id, ts: +ts, fim: +fim > +ts ? +fim : null }]; return redesenharDica(); }
 });
-if (LOCAL) { const tb = document.getElementById('tabbusca'); if (tb) tb.hidden = false; }
+
+// ---------------- Biblioteca Inteligente (só no PC: o servidor local busca nos blocos e o Claude responde só com as aulas) ----------------
+let BIB = { q: '', ctx: lsGet('bibCtx', ''), prof: '', curso: '', r: null, pergunta: '', carregando: false, erro: '', opcoes: null, hist: null, t0: 0 };
+async function bibCabecalhos(extra) {
+  const h = Object.assign({ 'X-Tatame': '1' }, extra || {});
+  try { const tk = await tokenValido(); if (tk) h.Authorization = 'Bearer ' + tk; } catch (e) { /* sem login: histórico sem dono */ }
+  return h;
+}
+async function bibCarregarApoio() {
+  if (!LOCAL) return;
+  const h = await bibCabecalhos();
+  try { const r = await (await fetch('/api/biblioteca/opcoes')).json(); BIB.opcoes = r.ok ? r : { erro: r.erro }; } catch (e) { BIB.opcoes = { erro: 'O servidor local não respondeu. Abra o Tatame pelo "Abrir Tatame.bat".' }; }
+  try { const r = await (await fetch('/api/biblioteca/historico', { headers: h })).json(); BIB.hist = r.ok ? r.itens : []; } catch (e) { BIB.hist = []; }
+  if (tab === 'biblioteca' && !BIB.carregando) render();
+}
+function bibVideoCartao(v, i) {
+  const x = v.aula_id ? BYID.get(v.aula_id) : null;
+  const selo = v.tipo === 'aula_dedicada' ? '<span class="tag bibselo ded">Aula dedicada</span>' : '<span class="tag bibselo">Menção rápida</span>';
+  const onde = [v.professor, v.curso, v.modulo].filter(Boolean).map(esc).join(' · ');
+  const abrir = x
+    ? '<button class="btn primary" data-bibv="' + esc(v.aula_id) + '|' + v.inicio_seg + '">▶ Ver em ' + esc(v.minuto_inicio) + '</button>' +
+      '<button class="btn quiet" data-bibvlc="' + esc(v.aula_id) + '|' + v.inicio_seg + '">Abrir no VLC</button>' + botaoSemana(v.aula_id, 'btn quiet')
+    : '<p class="note">Arquivo: <code>' + esc(v.caminho || '?') + '</code> — minuto <b>' + esc(v.minuto_inicio) + '</b></p>';
+  const outros = v.trechos.length > 1 ? '<p class="note bibmais">Também em: ' + v.trechos.slice(1).map((t) => x
+    ? '<button class="chip" data-bibv="' + esc(v.aula_id) + '|' + t.inicio_seg + '">' + esc(t.minuto) + '</button>' : '<b>' + esc(t.minuto) + '</b>').join(' ') + '</p>' : '';
+  return '<article class="bibvid' + (v.tipo === 'aula_dedicada' ? ' ded' : '') + '">' +
+    '<div class="bibtop"><span class="bibn">' + (i + 1) + '</span><div class="bibtit"><h3>' + esc(v.titulo) + '</h3><p class="src">' + onde + '</p></div>' +
+    '<span class="bibmin" title="Minuto em que o assunto aparece">' + esc(v.minuto_inicio) + '</span></div>' +
+    '<div class="tags">' + selo + (x ? belt(x.f) : '') + '</div>' +
+    '<p class="bibres">' + esc(v.resumo_do_trecho) + '</p>' +
+    (v.detalhes_chave.length ? '<ul class="bibdet">' + v.detalhes_chave.map((d) => '<li>' + esc(d) + '</li>').join('') + '</ul>' : '') +
+    outros + '<div class="row bibacts">' + abrir + '</div></article>';
+}
+function vBiblioteca() {
+  let h = '<div class="sum"><div><b>Biblioteca Inteligente</b><span class="note sumdesc">Para tirar uma dúvida e ir direto ao minuto da aula em que o professor explica.</span></div></div>';
+  if (!LOCAL) return h + '<div class="empty">A Biblioteca Inteligente funciona no app do PC (Abrir Tatame.bat).</div>';
+  if (!BIB.opcoes) bibCarregarApoio();
+  const op = BIB.opcoes || {};
+  const sel = (id, rot, lista, val) => '<label class="bibfil"><span>' + rot + '</span><select id="' + id + '" class="full"><option value="">Todos</option>' +
+    (lista || []).map((p) => '<option' + (p === val ? ' selected' : '') + '>' + esc(p) + '</option>').join('') + '</select></label>';
+  h += '<form id="bibform" class="bibform">' +
+    '<label for="bibq" class="lbl">Sua pergunta</label>' +
+    '<textarea id="bibq" class="campo" rows="2" maxlength="1000" placeholder="Ex.: como sair da montada quando o cara está pesado?">' + esc(BIB.q) + '</textarea>' +
+    '<label for="bibctx" class="lbl">Contexto <span class="note">(opcional)</span></label>' +
+    '<input id="bibctx" class="campo" maxlength="500" placeholder="Ex.: faixa branca, treino sem kimono" value="' + esc(BIB.ctx) + '">' +
+    '<div class="bibfils">' + sel('bibprof', 'Professor', op.professores, BIB.prof) + sel('bibcurso', 'Curso', op.cursos, BIB.curso) + '</div>' +
+    '<div class="row"><button class="btn primary" type="submit"' + (BIB.carregando ? ' disabled' : '') + '>' + (BIB.carregando ? 'Procurando...' : 'Perguntar') + '</button>' +
+    (op.blocos != null ? '<span class="note">' + op.blocos.toLocaleString('pt-BR') + ' trechos de ' + op.videos + ' vídeos prontos para a busca.</span>' : '') + '</div></form>';
+  if (op.erro) h += '<div class="alert">' + esc(op.erro) + '</div>';
+  else if (op.blocos === 0) h += '<div class="alert">A biblioteca ainda não foi indexada. Rode <b>Indexar biblioteca.bat</b> (pasta banco) uma vez; depois, sempre que chegar curso novo.</div>';
+  if (BIB.carregando) return h + '<div class="empty">Procurando nas aulas e escrevendo a resposta... (leva uns 10 a 40 segundos)</div>';
+  if (BIB.erro) h += '<div class="alert">' + esc(BIB.erro) + '</div>';
+  const r = BIB.r;
+  if (r) {
+    h += '<section class="bibresumo"><p class="note">Pergunta: <b>' + esc(BIB.pergunta) + '</b></p><p>' + esc(r.resumo) + '</p>' +
+      '<p class="note">' + r.videos.length + (r.videos.length === 1 ? ' vídeo' : ' vídeos') + ' · ' + r.info.blocos + ' trechos lidos · busca por ' + (r.info.busca === 'vetor+palavras' ? 'sentido e palavras' : 'palavras') + ' · ' + esc(r.info.modelo) + ' · ' + Math.round(r.info.ms / 1000) + ' s</p></section>';
+    if (r.videos.length) h += '<div class="biblist">' + r.videos.map(bibVideoCartao).join('') + '</div>';
+    if (r.comparacao) h += '<section class="bibsec"><h3>Comparando os professores</h3><p>' + esc(r.comparacao) + '</p></section>';
+    if (r.ordem_de_estudo.length) h += '<section class="bibsec"><h3>Ordem de estudo sugerida</h3><ol class="bibordem">' + r.ordem_de_estudo.map((o) => {
+      const x = o.aula_id ? BYID.get(o.aula_id) : null;
+      return '<li><b>' + esc(o.titulo) + '</b>' + (o.professor ? ' <span class="note">(' + esc(o.professor) + ')</span>' : '') +
+        (x ? ' <button class="chip" data-bibv="' + esc(o.aula_id) + '|' + o.inicio_seg + '">▶ ' + esc(o.minuto_inicio) + '</button>' : ' <span class="note">' + esc(o.minuto_inicio) + '</span>') +
+        '<br><span class="note">' + esc(o.motivo) + '</span></li>';
+    }).join('') + '</ol></section>';
+  } else if (!BIB.erro) {
+    h += '<div class="chips wrapdesk">' + ['Como sair da montada?', 'Detalhes da raspagem de tesoura', 'Como manter a postura na guarda fechada?', 'Erros comuns no triângulo', 'Como passar a meia guarda?']
+      .map((q) => '<button class="chip" data-bibex="' + esc(q) + '">' + esc(q) + '</button>').join('') + '</div>';
+  }
+  if (BIB.hist && BIB.hist.length) h += '<details class="bibhist"' + (r ? '' : ' open') + '><summary>Últimas perguntas</summary><ul>' + BIB.hist.map((it) =>
+    '<li><button class="lc" data-bibh="' + esc(it.id) + '"' + (it.ok ? '' : ' disabled') + '>' + esc(it.pergunta) + '</button> <span class="note">' + esc(dataHoraBR(it.criada_em)) + (it.ok ? '' : ' · deu erro') + '</span></li>').join('') + '</ul></details>';
+  return h;
+}
+function dataHoraBR(s) { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+function bibLerForm() {
+  const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  BIB.q = g('bibq'); BIB.ctx = g('bibctx'); BIB.prof = g('bibprof'); BIB.curso = g('bibcurso');
+  lsSet('bibCtx', BIB.ctx);
+}
+async function bibPerguntar() {
+  if (BIB.carregando) return;
+  if (BIB.q.length < 3) { BIB.erro = 'Escreva a pergunta.'; return render(); }
+  BIB.carregando = true; BIB.erro = ''; BIB.r = null; BIB.pergunta = BIB.q; render();
+  try {
+    const filtros = {}; if (BIB.prof) filtros.professor = BIB.prof; if (BIB.curso) filtros.curso = BIB.curso;
+    const res = await fetch('/api/biblioteca/perguntar', { method: 'POST', headers: await bibCabecalhos({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ pergunta: BIB.q, contexto: BIB.ctx || undefined, filtros }) });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.erro || 'Não consegui responder.');
+    BIB.r = j;
+  } catch (e) { BIB.erro = e instanceof TypeError ? 'O servidor local não respondeu. Abra o Tatame pelo "Abrir Tatame.bat".' : e.message; }
+  BIB.carregando = false; BIB.hist = null; bibCarregarApoio();
+  if (tab === 'biblioteca') { render(); window.scrollTo(0, 0); }
+}
+async function bibAbrirHistorico(id) {
+  try {
+    const j = await (await fetch('/api/biblioteca/resposta?id=' + encodeURIComponent(id), { headers: await bibCabecalhos() })).json();
+    if (!j.ok || !j.resposta) throw new Error(j.erro || 'Essa pergunta não tem resposta salva.');
+    BIB.r = j.resposta; BIB.pergunta = j.pergunta; BIB.q = j.pergunta; BIB.ctx = j.contexto || ''; BIB.prof = (j.filtros && j.filtros.professor) || ''; BIB.curso = (j.filtros && j.filtros.curso) || ''; BIB.erro = '';
+  } catch (e) { BIB.erro = e.message; }
+  render(); window.scrollTo(0, 0);
+}
+document.getElementById('main').addEventListener('submit', (e) => {
+  if (e.target.id !== 'bibform') return;
+  e.preventDefault(); bibLerForm(); bibPerguntar();
+});
+document.getElementById('main').addEventListener('keydown', (e) => {
+  // Enter envia; Shift+Enter quebra a linha
+  if (e.target.id === 'bibq' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); bibLerForm(); bibPerguntar(); }
+});
+document.getElementById('main').addEventListener('click', (e) => {
+  if (tab !== 'biblioteca') return;
+  const t = e.target;
+  const ex = t.closest('[data-bibex]');
+  if (ex) { bibLerForm(); BIB.q = ex.dataset.bibex; return bibPerguntar(); }
+  const v = t.closest('[data-bibv]');
+  if (v) { const [id, ts] = v.dataset.bibv.split('|'); return abrirPlayer(id, v, Math.max(0, +ts - 2)); }
+  const vl = t.closest('[data-bibvlc]');
+  if (vl) { const [id, ts] = vl.dataset.bibvlc.split('|'); return chamarLocal('/api/abrir', id, Math.max(0, +ts - 2)); }
+  const hi = t.closest('[data-bibh]');
+  if (hi) return bibAbrirHistorico(hi.dataset.bibh);
+});
+if (LOCAL) { const tb = document.getElementById('tabbib'); if (tb) tb.hidden = false; }
+if (PC) { const tm = document.getElementById('tabmapa'); if (tm) tm.hidden = false; } // mapa de conexões: só no computador
 
 // ---------------- Capa do curso escolhida por você (imagem guardada no app publicado) ----------------
 function normCapas(o) {
@@ -3229,13 +3986,429 @@ document.getElementById('main').addEventListener('click', async (e) => {
   const id = S.capas[nome]; delete S.capas[nome]; salvar(); apagarAssets([id]); render(); toast('Voltou a capa original');
 });
 
+// ---------------- Cronograma personalizado ----------------
+// Montado pelo Claude (skill "cronograma-feedback") a partir do feedback do professor; fica em app/cronogramas.json
+// (gravado por ferramentas/cronograma.js). O app só mostra; o que ele já fez fica em S.crg (sincroniza com a conta).
+let CRG = { lista: null, sel: lsGet('crgSel', '') };
+function carregarCronogramas() {
+  return fetch('cronogramas.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    .then((j) => { CRG.lista = Array.isArray(j && j.cronogramas) ? j.cronogramas.filter((c) => c && c.id && Array.isArray(c.semanas)) : []; if (tab === 'cronograma') render(); });
+}
+const CRG_K = { aula: 'Aula', 'drill-solo': 'Drill solo', 'drill-dupla': 'Drill em dupla', rola: 'Rola específico', tarefa: 'Tarefa' };
+const CRG_META = { defesa: 'Defesa', controle: 'Controle', ataque: 'Ataque', conceito: 'Conceito' };
+function crgAtual() { const L = CRG.lista || []; return L.find((c) => c.id === CRG.sel) || L[0] || null; }
+function crgItens(c) { const o = []; c.semanas.forEach((s, si) => (s.treinos || []).forEach((d, di) => (d.itens || []).forEach((it, ii) => o.push({ k: si + '.' + di + '.' + ii, it, si })))); return o; }
+function crgFeito(c, k) { return !!(S.crg[c.id] && S.crg[c.id][k]); }
+function crgBarra(feitos, total) { const p = total ? Math.round(feitos / total * 100) : 0; return '<div class="crgbar" title="' + feitos + ' de ' + total + ' feitos"><span style="width:' + p + '%"></span></div><span class="note">' + feitos + ' de ' + total + ' feitos</span>'; }
+function crgVideo(x, ts, fim) {
+  if (LOCAL) return '<button class="btn primary" data-crgv="' + esc(x.id) + '|' + (ts != null ? ts : '') + '">▶ ' + (ts != null ? 'Ver o trecho' : 'Ver a aula') + '</button>' +
+    (tocaNoNavegador(x) ? ' <button class="btn quiet" data-crgvlc="' + esc(x.id) + '|' + (ts != null ? ts : '') + '|' + (fim != null ? fim : '') + '">Abrir no VLC</button>' : '');
+  if (PC) return '<a class="btn quiet" href="' + urlNoPC(x.id, ts, fim) + '" target="_blank" rel="noopener">▶ Ver no PC</a>';
+  return '';
+}
+function crgItem(c, k, it) {
+  const feito = crgFeito(c, k), x = it.aula ? BYID.get(it.aula) : null;
+  const ck = '<button class="crgck" data-crgck="' + k + '" aria-pressed="' + feito + '" title="' + (feito ? 'Desmarcar' : 'Marcar como feito') + '" aria-label="' + (feito ? 'Feito. Desmarcar' : 'Marcar como feito') + '">✓</button>';
+  const ts = typeof it.ts === 'number' ? it.ts : null, fim = typeof it.fim === 'number' ? it.fim : null;
+  const trecho = ts != null ? tempo(ts) + (fim != null ? '–' + tempo(fim) : '') : '';
+  let corpo = '<span class="crgk">' + esc(CRG_K[it.k] || it.k) + (trecho ? ' · ' + trecho : '') + '</span>';
+  if (it.k === 'aula') {
+    if (!x) corpo += '<p class="note">Aula não encontrada (saiu da pasta?)</p>';
+    else corpo += '<h4>' + esc(x.t) + '</h4><p class="note"><a href="#cursos" class="lc" data-abrecurso="' + esc(x.c) + '">' + esc(x.c) + '</a>' + (S.prog[x.id] ? ' · <b class="crgvis">vista em ' + dataBR(S.prog[x.id]) + '</b>' : '') + '</p>';
+    if (it.nome) corpo += '<p class="crgfoco">' + esc(it.nome) + '</p>';
+  } else {
+    corpo += '<h4>' + esc(it.nome) + '</h4>';
+    if (x) corpo += '<p class="note">Veja em: ' + esc(x.t) + ' · ' + esc(x.c) + '</p>';
+  }
+  if (it.como) corpo += '<p class="crgcomo">' + esc(it.como) + '</p>';
+  if (it.pq) corpo += '<p class="note crgpq">' + esc(it.pq) + '</p>';
+  if (x) corpo += '<div class="row crgacts">' + crgVideo(x, ts, fim) + botaoSemana(x.id) + '</div>';
+  const mini = x ? '<span class="rthumb">' + fundoMini(x) + (trecho ? '<span class="tdur">' + tempo(ts) + '</span>' : '') + '</span>' : '';
+  return '<li class="crgit' + (feito ? ' feito' : '') + (x ? ' comvid' : '') + '">' + ck + mini + '<div class="crgtx">' + corpo + '</div></li>';
+}
+// ---- Feedbacks do professor: ele escreve aqui (celular ou PC), fica na conta (Supabase, tabela tatame.feedback_professor);
+// o Claude no PC lê os que estão aguardando, monta ou continua o cronograma e marca qual (banco/src/feedbacks.ts).
+const FB = { lista: null, carregando: false, erro: '', salvando: false, todos: false, apagar: '', fala: {}, rascunho: lsGet('fbRascunho', { texto: '', prof: '', data: '' }) };
+async function carregarFeedbacks() {
+  if (!SESSAO || FB.carregando) return;
+  FB.carregando = true;
+  try { FB.lista = await sbTabela('GET', 'feedback_professor?select=id,data,texto,professor,cronograma_id,resposta&order=data.desc,id.desc&limit=100'); FB.erro = ''; }
+  catch (e) { FB.erro = e.message === 'fechado' ? 'O banco da conta não está liberado (Data API).' : e.message; if (!FB.lista) FB.lista = []; }
+  FB.carregando = false;
+  if (tab === 'cronograma') render();
+}
+// ---- Aulas sugeridas para cada feedback: o app lê o texto (posição, o que está dando errado, técnica) e procura na hora ----
+// Mesmas ideias de .claude/skills/cronograma-feedback/references/feedback-comum.md. O plano completo, semana a semana, é com o Claude.
+const LEITOR_FB = [
+  // posições
+  [/\bmontad|\bmont(a|am|ou|aram|ar)\b|\bmount/, { pos: ['montada'] }],
+  [/\bcem (k|q)|\b100 ?k|\bcem quilos|\bside control|\blateral\b/, { pos: ['cem-kg'] }],
+  [/\bcostas\b|\bmata ?leao|\bback take/, { pos: ['costas'] }],
+  [/quatro apoios|tartaruga|turtle/, { pos: ['quatro-apoios'] }],
+  [/meia ?guarda|\bmeia profunda/, { pos: ['meia-guarda'] }],
+  [/guarda fechada/, { pos: ['guarda-fechada'] }],
+  [/joelho na barriga|knee on belly/, { pos: ['joelho-barriga'] }],
+  [/norte ?sul/, { pos: ['norte-sul'] }],
+  [/\bem pe\b|\bqueda|\bderrub|\bbaiana|\bsingle\b|\bdouble\b|\bclinch/, { pos: ['em-pe'], tipo: ['queda'] }],
+  [/\baranha|\bspider/, { pos: ['aranha'] }], [/\blacada|\blasso/, { pos: ['lacada'] }], [/de ?la ?riva|\bdlr\b/, { pos: ['de-la-riva'] }],
+  [/borboleta|butterfly/, { pos: ['borboleta'] }], [/guarda x\b/, { pos: ['guarda-x'] }], [/one ?leg/, { pos: ['one-leg'] }], [/\b50 ?50\b/, { pos: ['50-50'] }],
+  [/chave de pe|leg ?lock|calcanhar|heel hook/, { pos: ['chave-de-pe'], tec: ['chave-de-pe'] }],
+  [/dentro da guarda|\babrir (a )?guarda|\bquebrar (a )?guarda/, { pos: ['guarda-fechada'] }],
+  // o que está dando errado
+  [/\b(sair|saio|sai|saida|escap|fug|preso|presa|defend|defes|sofr|expost|expoe|exponho|entreg|esmag|amass|pegam|pegaram|finalizam|finalizaram|travad|tomand|tomei|tomo\b|levand|levei)/, { tipo: ['defesa'] }],
+  [/\bpassam|\bpassaram|\bpassa facil|\brepor\b|\brepo(e|nho)|\breposic|\breter\b|\bretenc/, { tipo: ['retencao', 'defesa'] }],
+  [/(nao|n) (consigo|consegue) passar|\bpassar a guarda|\bpassage(m|ns)|\babrir (a )?guarda|\bquebrar (a )?guarda/, { tipo: ['passagem'] }],
+  [/\brasp|\bsweep/, { tipo: ['raspagem'] }],
+  [/(nao|n) (consigo|consegue) finaliz|\bfinalizar\b|\btermin(ar|o) a finaliz|\batacar\b/, { tipo: ['finalizacao'] }],
+  [/\bmanter|\bmantenho|\bestabiliz|\bperc?o a (posicao|montada)|\bperde a (posicao|montada)|\bca(i|io) da|\bcontrolar\b/, { tipo: ['controle'] }],
+  // técnicas
+  [/\bbraco|\bcotovelo|armi? ?lock|chave de braco/, { tec: ['armlock', 'americana', 'kimura'], con: ['estrutura'] }],
+  [/pescoco|estrangul|\bgola\b|mata ?leao|choke|ezequiel/, { tec: ['estrangulamento'] }],
+  [/triangulo/, { tec: ['triangulo'] }], [/omoplata/, { tec: ['omoplata'] }], [/\bkimura/, { tec: ['kimura'] }], [/americana/, { tec: ['americana'] }], [/guilhotina/, { tec: ['guilhotina'] }],
+  // conceitos
+  [/postura/, { con: ['postura'], tipo: ['conceito'] }], [/\bbase\b/, { con: ['base'] }], [/pegada/, { con: ['pegada'] }], [/pesad|\bpeso\b/, { con: ['peso'] }],
+  [/\bforca\b|\bcans|\bgas\b|respir|afob/, { tipo: ['conceito'], con: ['timing', 'estrutura'] }],
+];
+const PARADAS_FB = new Set('para como quando mais muito pouco ainda esta estou esta voce porque sempre nunca dele dela isso essa esse aqui tambem minha minhas meus fazer fica ficar professor disse falou treino hoje consigo consegue deixando deixar'.split(' '));
+// nomes de passagem que os professores falam nas aulas (o título quase nunca traz): viram passagem e vão para a busca na fala
+const PASSAGENS_NOME = /miragai\w*|emborcad\w*|toread\w*|tourea\w*|over ?under|under ?over|knee ?cut|joelho cruzad\w*|leg ?drag|smash|estourad\w*|bullfight\w*|x ?pass/;
+// "todo" = o feedback inteiro, quando "texto" é só um pedaço dele (um problema): o assunto do texto todo muda o sentido das palavras
+function lerFeedback(texto, todo) {
+  let t = normBusca(texto);
+  const ctx = todo != null ? normBusca(todo) : t, r = { pos: new Set(), tipo: new Set(), tec: new Set(), con: new Set() };
+  // quem está passando: "sair da guarda" é passar (não escapar) e "em pé" é passar em pé (não queda)
+  r.passando = /\bpassage(m|ns)\b|\bpassar\b|\babrir (a )?guarda|\bquebrar (a )?guarda/.test(ctx) || PASSAGENS_NOME.test(ctx);
+  r.emPe = /\bem pe\b/.test(t);
+  // "monta um plano pra mim" é pedido de plano, não montada
+  t = t.replace(/\bmont(a|ar|e|ou)( (um|uma|o|a|meu|minha|pra|para|mim))* (plano|cronograma|treino|programa|estudo)\b/g, ' ');
+  if (r.passando) t = t.replace(/\b(sair|saio|sai) d(a|e)( minha| sua| dele| do adversario)? guarda\b/g, ' abrir a guarda ').replace(/\bem pe\b/g, ' ');
+  if (PASSAGENS_NOME.test(t)) r.tipo.add('passagem');
+  LEITOR_FB.forEach(([re, o]) => { if (re.test(t)) ['pos', 'tipo', 'tec', 'con'].forEach((k) => (o[k] || []).forEach((v) => r[k].add(v))); });
+  r.palavras = [...new Set(t.split(' ').filter((w) => w.length >= 4 && !PARADAS_FB.has(w)))];
+  return r;
+}
+const SUG_CACHE = new Map();
+let CUR_SET = null;
+// (nome próprio: "ehDrill" já existe lá em cima, para o tipo da dica; dois com o mesmo nome quebravam o "O que aprendi no treino")
+function aulaDrill(x) { return x.tipo.some((t) => t.indexOf('drill') === 0); }
+// grupo pela etapa do método dele; drill fica sempre em "Drills"
+function grupoSug(x) { return aulaDrill(x) ? ETAPAS.length - 1 : etapaDe(x); }
+function sugestoesFeedback(texto) {
+  const chave = S.myf + '|' + L.length + '|' + texto; // muda com "Minha faixa" e com aulas novas
+  if (SUG_CACHE.has(chave)) return SUG_CACHE.get(chave);
+  const r = lerFeedback(texto), ordemF = Object.keys(FAIXAS), minha = ordemF.indexOf(S.myf);
+  if (!CUR_SET) { CUR_SET = new Set(); aulasDoCurriculo().forEach((xs) => xs.forEach((x) => CUR_SET.add(x.id))); }
+  const temTag = r.pos.size || r.tipo.size || r.tec.size || r.con.size;
+  const pts = [];
+  L.forEach((x) => {
+    const pp = x.pos.filter((p) => r.pos.has(p)).length, tt = x.tipo.filter((p) => r.tipo.has(p)).length;
+    const kk = x.tec.filter((p) => r.tec.has(p)).length, cc = x.con.filter((p) => r.con.has(p)).length;
+    const tit = normBusca(x.t + ' ' + (x.m || '')), np = r.palavras.filter((w) => tit.indexOf(w) >= 0).length;
+    if (temTag) {
+      // falou de uma posição: só aulas dela (menos retenção de guarda, que é de qualquer guarda: "passam minha guarda")
+      // passagem também: "passar dentro da guarda" é a preferida (soma pontos), mas passagem de outra guarda também serve
+      if (r.pos.size && !pp && !(r.tipo.has('retencao') && x.tipo.indexOf('retencao') >= 0) && !(r.tipo.has('passagem') && x.tipo.indexOf('passagem') >= 0)) return;
+      if ((r.tipo.size || r.tec.size || r.con.size) && !tt && !kk && !cc && np < 2) return;
+    } else if (np < 2) return;
+    let sc = pp * 3 + tt * 2 + kk * 2 + cc * 1.5 + Math.min(np, 3) * 0.7;
+    const fi = ordemF.indexOf(x.f);
+    sc += fi <= minha ? 1.5 : fi === minha + 1 ? 0.5 : -2;
+    if (CUR_SET.has(x.id)) sc += 1.5;
+    if (x.min > 30) sc -= 1;
+    if (r.passando && r.emPe && x.pos.indexOf('em-pe') >= 0 && x.tipo.indexOf('passagem') >= 0) sc += 2; // "passar em pé"
+    // o assunto é passar: fica só aula de passagem (ou conceito que fala de passar), não a defesa de armlock da mesma guarda
+    if (r.passando && r.tipo.has('passagem') && x.tipo.indexOf('passagem') < 0 && !(x.tipo.indexOf('conceito') >= 0 && /passa/.test(tit))) return;
+    // o problema é defender: aula só de atacar com a mesma técnica (ex.: dar o armlock na montada) não é sobre o problema
+    if (r.tipo.has('defesa') && !r.tipo.has('finalizacao') && !r.tipo.has('controle') && x.tipo.indexOf('defesa') < 0 && x.tipo.indexOf('retencao') < 0 && x.tipo.some((t) => t === 'finalizacao' || t === 'controle')) return;
+    pts.push({ x, sc });
+  });
+  pts.sort((a, b) => b.sc - a.sc);
+  // sem limite: vem tudo o que é sobre o problema (ele escolhe o que assistir); só fica de fora o que mal encosta no assunto
+  const todas = pts.filter((p) => p.sc >= 3).map((p) => p.x);
+  const res = { r, todas, aulas: todas.filter((x) => !aulaDrill(x)), drills: todas.filter(aulaDrill) };
+  SUG_CACHE.set(chave, res);
+  return res;
+}
+// No PC: o que os professores FALAM nas aulas (transcrições, pelo servidor local), com o minuto
+function buscasFala(r, texto) {
+  const verbo = r.tipo.has('defesa') ? 'sair da ' : r.tipo.has('passagem') ? 'passar ' : r.tipo.has('raspagem') ? 'raspagem ' : r.tipo.has('controle') ? 'manter a ' : r.tipo.has('finalizacao') ? 'finalizar ' : '';
+  const qs = [...r.pos].slice(0, 2).map((p) => verbo + (POSL[p] || p).toLowerCase());
+  if (r.tipo.has('retencao')) qs.unshift('reposição de guarda');
+  if (r.tec.has('armlock')) qs.push('cotovelo colado no corpo');
+  if (r.tec.has('estrangulamento')) qs.push('proteger o pescoço');
+  if (r.tipo.has('passagem') && r.con.has('peso')) qs.unshift('passagem de pressão');
+  const nome = normBusca(texto).match(PASSAGENS_NOME); // ex.: "Miragai" -> procura "miragaia" no que os professores falam
+  if (nome) qs.unshift(/^miragai/.test(nome[0]) ? 'miragaia' : nome[0]);
+  return qs.length ? qs.slice(0, 3) : [String(texto).slice(0, 120)];
+}
+// ---- Feedback do professor (Plano de estudo › Feedback do professor) ----
+// Ele digita o que o professor passou e o app traz TODOS os vídeos que servem, num quadro em colunas:
+// uma coluna para cada problema que ele contou (ou por etapa do método), mais Drills e, no PC, o que os professores falam.
+// Com login, o texto fica salvo na conta (tatame.feedback_professor) para reabrir depois, no celular ou no PC.
+FB.atual = lsGet('fbAtual', '');
+FB.locais = lsGet('fbLocais', []); // sem login: os feedbacks ficam neste aparelho
+FB.modo = lsGet('fbModo', '');
+FB.semVistas = lsGet('fbSemVistas', false);
+FB.cols = [];
+function rotulosFb(r) { return [...r.pos].map((p) => POSL[p]).concat([...r.tipo].map((t) => TIPOL[t]), [...r.tec].map((t) => TECL[t]), [...r.con].map((t) => CONL[t])).filter(Boolean); }
+// separa o texto em problemas: "não sai da montada e deixa o braço exposto" vira duas colunas
+function problemasFeedback(texto) {
+  const out = [];
+  String(texto).split(/[.;!?\n]+|,\s*|\s+e\s+|\s+mas\s+|\s+tamb[eé]m\s+/i).map((s) => s.trim()).filter((s) => s.length > 2).forEach((p) => {
+    const r = lerFeedback(p, texto), n = r.pos.size + r.tipo.size + r.tec.size + r.con.size;
+    const ant = out[out.length - 1];
+    if (!n) { if (ant) ant.txt += ', ' + p; return; } // pedaço sem posição nem técnica: fica junto do anterior
+    const sig = [...r.pos, ...r.tipo, ...r.tec, ...r.con].sort().join(',');
+    if (ant && ant.sig === sig) { ant.txt += ', ' + p; return; } // mesmo assunto dito duas vezes
+    // não traz nada novo ("que eu sou pesado" depois de "passagens de pesados"): fica junto do anterior
+    if (ant && [...r.pos].every((v) => ant.r.pos.has(v)) && [...r.tipo].every((v) => ant.r.tipo.has(v)) && [...r.tec].every((v) => ant.r.tec.has(v)) && [...r.con].every((v) => ant.r.con.has(v))) { ant.txt += ', ' + p; return; }
+    // sem posição, vale a da frase anterior: "não saio da montada e deixo o braço exposto" = o braço exposto NA montada
+    if (!r.pos.size && ant) ant.r.pos.forEach((v) => r.pos.add(v));
+    out.push({ txt: p, r, sig });
+  });
+  return out;
+}
+function notaProblema(x, r) {
+  return x.pos.filter((p) => r.pos.has(p)).length * 3 + x.tipo.filter((p) => r.tipo.has(p)).length * 2 +
+    x.tec.filter((p) => r.tec.has(p)).length * 2.5 + x.con.filter((p) => r.con.has(p)).length * 1.5;
+}
+function colunasFeedback(texto) {
+  const sg = sugestoesFeedback(texto), probs = problemasFeedback(texto);
+  const xs = FB.semVistas ? sg.todas.filter((x) => !S.prog[x.id]) : sg.todas;
+  const modo = probs.length > 1 && FB.modo !== 'etapa' ? 'problema' : 'etapa';
+  let cols;
+  if (modo === 'problema') {
+    cols = probs.map((p) => ({ tit: '“' + p.txt.charAt(0).toUpperCase() + p.txt.slice(1) + '”', sub: rotulosFb(p.r).join(' · '), xs: [] }));
+    const dr = { tit: 'Drills', sub: 'repetição solo e em dupla', xs: [] };
+    xs.forEach((x) => {
+      if (aulaDrill(x)) return dr.xs.push(x);
+      let b = 0, bn = -1;
+      probs.forEach((p, i) => { const n = notaProblema(x, p.r); if (n > bn) { bn = n; b = i; } });
+      cols[b].xs.push(x);
+    });
+    cols.push(dr);
+  } else {
+    cols = ETAPAS.map((e) => ({ tit: e[0], sub: '', xs: [] }));
+    xs.forEach((x) => cols[grupoSug(x)].xs.push(x));
+  }
+  return { sg, probs, modo, cols: cols.filter((c) => c.xs.length), total: xs.length, vistas: sg.todas.length - xs.length };
+}
+// No PC: o que os professores FALAM nas aulas (transcrições, pelo servidor local), com o minuto
+async function carregarFala(texto) {
+  if (!LOCAL || FB.fala[texto]) return;
+  FB.fala[texto] = { carregando: true, itens: [] };
+  const vistos = new Map(), rf = lerFeedback(texto);
+  // trecho de aula de outra posição não serve (ex.: "cotovelo colado" numa aula de queda)
+  const serve = (x) => !rf.pos.size || x.pos.some((p) => rf.pos.has(p)) || (rf.tipo.has('retencao') && x.tipo.indexOf('retencao') >= 0) || (rf.tipo.has('passagem') && x.tipo.indexOf('passagem') >= 0);
+  // o 1º achado costuma ser a abertura (0:00, "nessa aula a gente vai trabalhar..."): prefere o trecho em que ele explica
+  const melhor = (hs) => hs.find((h) => h.ts >= 20) || hs[0];
+  try {
+    for (const q of buscasFala(rf, texto)) {
+      const j = await (await fetch('/api/busca?q=' + encodeURIComponent(q))).json();
+      (j.aulas || []).filter((a) => BYID.has(a.id) && serve(BYID.get(a.id))).slice(0, 8).forEach((a) => { if (!vistos.has(a.id) && a.hits && a.hits[0]) { const h = melhor(a.hits); vistos.set(a.id, { id: a.id, ts: Math.floor(h.ts), txt: h.txt }); } });
+    }
+    FB.fala[texto] = { itens: [...vistos.values()].slice(0, 15) };
+  } catch (e) { FB.fala[texto] = { erro: true, itens: [] }; }
+  if (tab === 'cronograma') render();
+}
+// Os feedbacks em lista: cada um abre e mostra, dentro dele, o quadro com os vídeos.
+// Com login vêm da conta; sem login ficam só neste aparelho (fbLocais). O aberto que não está salvo entra no topo.
+function itensFeedback() {
+  const xs = (SESSAO ? FB.lista || [] : FB.locais).slice();
+  if (FB.atual && !xs.some((f) => f.texto === FB.atual)) xs.unshift({ id: 'atual', texto: FB.atual, data: '', professor: '' });
+  return xs;
+}
+function itemFeedback(f) {
+  const on = f.texto === FB.atual, ap = FB.apagar === String(f.id), n = sugestoesFeedback(f.texto).todas.length;
+  const quando = [f.data ? dataBR(f.data) : '', f.professor ? esc(f.professor) : ''].filter(Boolean).join(' · ');
+  return '<li class="fbitem' + (on ? ' aberto' : '') + '"><div class="fbitemh">' +
+    '<button class="fbitemb" data-fbver="' + esc(String(f.id)) + '" aria-expanded="' + on + '"><span class="fbseta" aria-hidden="true">▸</span>' +
+    '<span class="fbitemt">' + (quando ? '<small>' + quando + '</small>' : '') + '<span>“' + esc(f.texto) + '”</span></span>' +
+    '<span class="fbitemn">' + n + (n === 1 ? ' vídeo' : ' vídeos') + '</span></button>' +
+    '<button class="fbhx" data-fbdel="' + esc(String(f.id)) + '" title="Apagar" aria-label="' + (ap ? 'Toque de novo para apagar' : 'Apagar este feedback') + '">' + (ap ? 'Apagar?' : '×') + '</button></div>' +
+    (on ? quadroFeedback(f.texto) : '') + '</li>';
+}
+function listaFeedbacks() {
+  let aviso = '';
+  if (!SESSAO) aviso = '<p class="note fbdica">Sem login, os feedbacks ficam só neste aparelho. Entre na <a href="#conta">sua conta</a> para abrir no celular e no PC.</p>';
+  else {
+    if (FB.uid !== SESSAO.user.id) { FB.uid = SESSAO.user.id; FB.lista = null; FB.erro = ''; } // trocou de conta neste aparelho
+    if (FB.lista === null) { carregarFeedbacks(); aviso = '<p class="note fbdica">Carregando os feedbacks salvos...</p>'; }
+  }
+  const xs = itensFeedback();
+  if (!xs.length) return aviso + '<div class="empty">Escreva acima o que o professor falou depois do treino, do jeito que ele falou.<br>O feedback entra nesta lista e, dentro dele, ficam os vídeos em colunas: uma para cada problema que você contou, mais os drills.</div>';
+  const vis = FB.todos ? xs : xs.slice(0, 10);
+  return '<section class="fblista"><h2 class="h">Seus feedbacks <small class="note">' + xs.length + '</small></h2>' + aviso +
+    '<ol class="fbitens">' + vis.map(itemFeedback).join('') + '</ol>' +
+    (xs.length > 10 ? '<button class="btn quiet" data-fbtodos>' + (FB.todos ? 'Mostrar menos' : 'Ver todos (' + xs.length + ')') + '</button>' : '') + '</section>';
+}
+function quadroFeedback(texto) {
+  const q = colunasFeedback(texto), r = q.sg.r, rot = rotulosFb(r);
+  FB.cols = q.cols;
+  const marc = q.sg.todas.filter((x) => S.queue.indexOf(x.id) >= 0).length;
+  let h = '<section class="fbres">' +
+    (rot.length ? '<div class="chips wrapdesk fbent"><span class="note">Entendi:</span>' + rot.map((t) => '<span class="tag">' + esc(t) + '</span>').join('') + '</div>'
+      : '<p class="note">Não reconheci posição nem técnica no texto; procurei pelas palavras. Escrever a posição ajuda (ex.: "montada", "meia guarda").</p>');
+  h += '<div class="fbbar"><div><b class="fbtot">' + q.sg.todas.length + (q.sg.todas.length === 1 ? ' vídeo' : ' vídeos') + '</b>' +
+    (marc ? ' <span class="fbmarc">· ' + marc + ' no plano</span>' : '') + (q.vistas && FB.semVistas ? ' <span class="note">· ' + q.vistas + ' vistas escondidas</span>' : '') + '</div><div class="row" style="gap:8px">' +
+    (q.probs.length > 1 ? '<div class="seg" role="group" aria-label="Separar as colunas"><button data-fbmodo="problema" aria-pressed="' + (q.modo === 'problema') + '">Por problema</button><button data-fbmodo="etapa" aria-pressed="' + (q.modo === 'etapa') + '">Por etapa</button></div>' : '') +
+    '<button class="chip" data-fbvistas aria-pressed="' + !!FB.semVistas + '">Esconder as vistas</button></div></div>';
+  if (!q.total) return h + '<div class="empty">' + (q.sg.todas.length ? 'Você já viu todos. Desligue "Esconder as vistas" para revê-los.' : 'Não achei vídeos para esse texto na biblioteca. Tente dizer a posição e o que acontece (ex.: "não consigo sair do cem quilos").') + '</div></section>';
+  // mesmo layout da Fila de aulas: um bloco por grupo (problema ou etapa, drills, fala), cada um com a grade de cards
+  const cabeca = (n, tit, sub, meta) => '<div class="fbgh"><div><h3><span class="kn">' + n + '</span><span>' + esc(tit) + '</span></h3>' +
+    (sub ? '<div class="fbsub">' + esc(sub) + '</div>' : '') + '</div>' + (meta ? '<div class="fbgmeta">' + meta + '</div>' : '') + '</div>';
+  h += q.cols.map((c, i) => {
+    const m = c.xs.filter((x) => S.queue.indexOf(x.id) >= 0).length, tot = c.xs.reduce((s2, x) => s2 + (x.min || 0), 0), tudo = m === c.xs.length;
+    const meta = '<span>' + c.xs.length + (c.xs.length === 1 ? ' vídeo' : ' vídeos') + ' · ' + horas(tot) + (m ? ' · <b class="fbmarc">' + m + ' no plano</b>' : '') + '</span>' +
+      '<span class="kbar" aria-hidden="true"><i style="width:' + Math.round(100 * m / c.xs.length) + '%"></i></span>' +
+      '<button class="btn quiet" data-fbcol="' + i + '|' + (tudo ? '0' : '1') + '">' + (tudo ? 'Tirar todos do plano' : '+ Plano (' + (c.xs.length - m) + ')') + '</button>';
+    return '<section class="fbgrupo" aria-label="' + esc(c.tit) + '">' + cabeca(i + 1, c.tit, c.sub, meta) + '<div class="list">' + c.xs.map((x) => card(x)).join('') + '</div></section>';
+  }).join('');
+  if (LOCAL) {
+    carregarFala(texto);
+    const fa = FB.fala[texto];
+    // o card da aula com o trecho falado embaixo: minuto, o que ele fala e o botão que abre no ponto
+    const trecho = (it) => { const x = BYID.get(it.id); return card(x, '<div class="extra fbtrecho"><p><b class="fbmin">' + tempo(it.ts) + '</b> “' + esc(it.txt.slice(0, 180)) + '”</p>' + (crgVideo(x, it.ts, null) ? '<div class="row crgacts">' + crgVideo(x, it.ts, null) + '</div>' : '') + '</div>'); };
+    h += '<section class="fbgrupo fbgfala" aria-label="Na fala dos professores">' + cabeca('🎙', 'Na fala dos professores', 'trechos das aulas com o minuto (só no PC)', fa && fa.itens.length ? '<span>' + fa.itens.length + ' trechos</span>' : '') +
+      (!fa || fa.carregando ? '<p class="note">Procurando nas transcrições...</p>' : fa.erro ? '<p class="note">O servidor local não respondeu.</p>' : !fa.itens.length ? '<p class="note">Nada nas transcrições.</p>'
+        : '<div class="list">' + fa.itens.map(trecho).join('') + '</div>') + '</section>';
+  }
+  h += '<p class="note">Toque em <b>+ Plano</b> nos vídeos que quer assistir: eles vão para a <a href="#semana">Fila de aulas</a>.</p>';
+  return h + '</section>';
+}
+function vCronograma() {
+  const r = FB.rascunho;
+  let h = abasSemana('cronograma') + '<div class="sum"><div><b>Feedback do professor</b><span class="note sumdesc">Para corrigir um erro do seu jogo e seguir um plano de estudo.</span></div></div>' +
+    '<section class="fbbox fbbusca"><form id="fbform"><label for="fbtexto" class="fbperg">O que o professor te passou?</label>' +
+    '<textarea id="fbtexto" class="campo" maxlength="2000" rows="3" required placeholder="Ex.: não está conseguindo sair da montada e está deixando o braço exposto">' + esc(r.texto) + '</textarea>' +
+    '<div class="fblinha3"><div><label for="fbprof">Professor (opcional)</label><input id="fbprof" class="campo" maxlength="60" value="' + esc(r.prof) + '"></div>' +
+    '<div><label for="fbdata">Dia do treino</label><input id="fbdata" class="campo" type="date" value="' + esc(r.data || hoje()) + '" max="' + hoje() + '"></div>' +
+    '<button class="btn primary fbir" type="submit"' + (FB.salvando ? ' disabled' : '') + '>' + (FB.salvando ? 'Buscando...' : '🔎 Buscar os vídeos') + '</button></div></form>' +
+    (FB.erro ? '<p class="erro" role="alert">' + esc(FB.erro) + '</p>' : '') + '</section>';
+  return h + listaFeedbacks() + blocoPlanos();
+}
+// Planos semana a semana montados pelo Claude no PC (skill "cronograma-feedback"): só aparecem se existir algum
+function blocoPlanos() {
+  const c = crgAtual(); if (!c) return '';
+  const L = CRG.lista;
+  let h = '<h2 class="h" style="margin-top:26px">Planos montados pelo Claude</h2>';
+  if (L.length > 1) h += '<div class="chips wrapdesk" style="margin:8px 0 4px">' + L.map((x) => '<button class="chip" data-crgsel="' + esc(x.id) + '" aria-pressed="' + (x.id === c.id) + '">' + esc(x.titulo) + ' <small>' + dataBR(x.criado).slice(0, 5) + '</small></button>').join('') + '</div>';
+  const todos = crgItens(c), nf = todos.filter((o) => crgFeito(c, o.k)).length;
+  h += '<section class="crghead"><div class="crgtop"><div><b class="crgtit">' + esc(c.titulo) + '</b><p class="note">Montado em ' + dataBR(c.criado) + (c.prof ? ' · feedback de ' + esc(c.prof) : '') + ' · ' + c.semanas.length + (c.semanas.length > 1 ? ' semanas' : ' semana') + '</p></div>' +
+    '<div class="crgprog">' + crgBarra(nf, todos.length) + '</div></div>' +
+    '<blockquote class="crgfb">“' + esc(c.feedback) + '”</blockquote>';
+  if ((c.problemas || []).length) h += '<div class="label">O que trabalhar</div><ul class="crgprob">' + c.problemas.map((p) => '<li><b>' + esc(p.nome) + '</b>' + (p.causa ? '<span class="note"> — ' + esc(p.causa) + '</span>' : '') + '</li>').join('') + '</ul>';
+  if ((c.principios || []).length) h += '<div class="label">Princípios para levar ao treino</div><ul class="crgprin">' + c.principios.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul>';
+  h += '</section>';
+  c.semanas.forEach((s, si) => {
+    const its = todos.filter((o) => o.si === si), f = its.filter((o) => crgFeito(c, o.k)).length;
+    const aulas = [...new Set(its.map((o) => o.it.aula).filter((id) => id && BYID.has(id)))];
+    const fora = aulas.filter((id) => S.queue.indexOf(id) < 0).length;
+    h += '<section class="crgsem"><div class="crgsemh"><div><h3>' + esc(s.titulo) + '</h3>' + (s.objetivo ? '<p class="note">' + esc(s.objetivo) + '</p>' : '') + '</div><div class="crgprog">' + crgBarra(f, its.length) + '</div></div>';
+    (s.treinos || []).forEach((d, di) => {
+      h += '<div class="crgtreino"><h4 class="crgdia">' + esc(d.titulo) + '</h4>' + (d.foco ? '<p class="note">' + esc(d.foco) + '</p>' : '') +
+        '<ul class="crglist">' + (d.itens || []).map((it, ii) => crgItem(c, si + '.' + di + '.' + ii, it)).join('') + '</ul></div>';
+    });
+    if ((s.metas || []).length) h += '<div class="crgmetas"><div class="label">Metas no tatame</div><ul>' + s.metas.map((m) => '<li>' + (CRG_META[m.tipo] ? '<span class="crgk">' + CRG_META[m.tipo] + '</span> ' : '') + esc(m.txt) + '</li>').join('') + '</ul></div>';
+    if (aulas.length) h += '<div class="row" style="margin-top:10px">' + (fora ? '<button class="btn" data-crgsem="' + si + '">+ Pôr as ' + fora + ' aulas desta semana no plano</button>' : '<span class="note">As aulas desta semana já estão no plano.</span>') + '</div>';
+    h += '</section>';
+  });
+  return h;
+}
+document.getElementById('main').addEventListener('input', (e) => {
+  if (tab !== 'cronograma' || !e.target.closest('#fbform')) return;
+  FB.rascunho = { texto: document.getElementById('fbtexto').value, prof: document.getElementById('fbprof').value, data: document.getElementById('fbdata').value };
+  lsSet('fbRascunho', FB.rascunho);
+});
+function mostrarFeedback(texto) {
+  FB.atual = texto; lsSet('fbAtual', texto); render();
+  const r = document.querySelector('.fbitem.aberto'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function fecharFeedback() { FB.atual = ''; lsSet('fbAtual', ''); render(); }
+document.getElementById('main').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'fbform') return;
+  e.preventDefault();
+  const texto = document.getElementById('fbtexto').value.trim(), prof = document.getElementById('fbprof').value.trim(), data = document.getElementById('fbdata').value || hoje();
+  if (!texto) return;
+  FB.erro = '';
+  FB.rascunho = { texto: '', prof: prof, data: '' }; lsSet('fbRascunho', FB.rascunho);
+  if (SESSAO && !(FB.lista || []).some((f) => f.texto === texto)) { // guarda na conta (a busca não depende disso)
+    FB.salvando = true; render();
+    try {
+      if (CONTA.banco !== 'ok') await carregarPerfil(); // o perfil precisa existir antes (o feedback aponta para ele)
+      const novo = await sbTabela('POST', 'feedback_professor', { perfil_id: SESSAO.user.id, texto: texto.slice(0, 2000), professor: prof.slice(0, 60) || null, data: /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : hoje() }, 'return=representation');
+      if (novo && novo[0] && FB.lista) FB.lista.unshift(novo[0]);
+    } catch (er) { FB.erro = 'Os vídeos estão abaixo, mas não consegui guardar o feedback na conta: ' + er.message; }
+    FB.salvando = false;
+  } else if (!SESSAO && !FB.locais.some((f) => f.texto === texto)) { // sem login: guarda neste aparelho
+    FB.locais.unshift({ id: 'l' + Date.now(), texto: texto.slice(0, 2000), professor: prof.slice(0, 60), data: /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : hoje() });
+    FB.locais = FB.locais.slice(0, 100); lsSet('fbLocais', FB.locais);
+  }
+  mostrarFeedback(texto);
+});
+document.getElementById('main').addEventListener('click', (e) => {
+  if (tab !== 'cronograma') return;
+  const t = e.target;
+  if (t.closest('[data-fbtodos]')) { FB.todos = !FB.todos; return render(); }
+  const ver = t.closest('[data-fbver]');
+  if (ver) { // abre o feedback com os vídeos dentro; tocar no aberto fecha
+    const f = itensFeedback().find((y) => String(y.id) === ver.dataset.fbver); if (!f) return;
+    return f.texto === FB.atual ? fecharFeedback() : mostrarFeedback(f.texto);
+  }
+  const fd = t.closest('[data-fbdel]');
+  if (fd) {
+    const id = fd.dataset.fbdel;
+    if (FB.apagar !== id) { FB.apagar = id; clearTimeout(FB.tApagar); FB.tApagar = setTimeout(() => { FB.apagar = ''; if (tab === 'cronograma') render(); }, 4000); return render(); }
+    FB.apagar = '';
+    const f = itensFeedback().find((y) => String(y.id) === id);
+    const sumir = () => { if (f && f.texto === FB.atual) { FB.atual = ''; lsSet('fbAtual', ''); } toast('Feedback apagado'); render(); }; // apagou o aberto: fecha
+    if (id === 'atual') return sumir(); // só estava aberto, não foi guardado
+    if (id.charAt(0) === 'l') { FB.locais = FB.locais.filter((y) => y.id !== id); lsSet('fbLocais', FB.locais); return sumir(); }
+    sbTabela('DELETE', 'feedback_professor?id=eq.' + encodeURIComponent(id)).then(() => { FB.lista = (FB.lista || []).filter((y) => String(y.id) !== id); sumir(); })
+      .catch((er) => { FB.erro = 'Não consegui apagar: ' + er.message; render(); });
+    return;
+  }
+  const md = t.closest('[data-fbmodo]');
+  if (md) { FB.modo = md.dataset.fbmodo; lsSet('fbModo', FB.modo); return render(); }
+  if (t.closest('[data-fbvistas]')) { FB.semVistas = !FB.semVistas; lsSet('fbSemVistas', FB.semVistas); return render(); }
+  const cl = t.closest('[data-fbcol]');
+  if (cl) {
+    const [i, marcar] = cl.dataset.fbcol.split('|'), c = FB.cols[+i]; if (!c) return;
+    let n = 0;
+    c.xs.forEach((x) => { const k = S.queue.indexOf(x.id); if (marcar === '1' && k < 0) { S.queue.push(x.id); n++; } else if (marcar === '0' && k >= 0) { S.queue.splice(k, 1); n++; } });
+    salvar(); render(); return toast(n + (n === 1 ? ' vídeo ' : ' vídeos ') + (marcar === '1' ? 'entraram no plano' : 'saíram do plano'));
+  }
+  const v0 = t.closest('[data-crgv]');
+  if (v0) { const [id, ts] = v0.dataset.crgv.split('|'); return abrirPlayer(id, v0, ts === '' ? undefined : Math.max(0, +ts - 2)); }
+  const vl0 = t.closest('[data-crgvlc]');
+  if (vl0) { const [id, ts, fim] = vl0.dataset.crgvlc.split('|'); return chamarLocal('/api/abrir', id, ts === '' ? null : Math.max(0, +ts - 2), fim === '' ? null : +fim); }
+  const c = crgAtual(); if (!c) return;
+  const sel = t.closest('[data-crgsel]');
+  if (sel) { CRG.sel = sel.dataset.crgsel; lsSet('crgSel', CRG.sel); return render(); }
+  const ck = t.closest('[data-crgck]');
+  if (ck) {
+    const k = ck.dataset.crgck, m = S.crg[c.id] || (S.crg[c.id] = {});
+    if (m[k]) delete m[k]; else m[k] = hoje();
+    if (!Object.keys(m).length) delete S.crg[c.id];
+    salvar(); return render();
+  }
+  const sm = t.closest('[data-crgsem]');
+  if (sm) {
+    let n = 0;
+    crgItens(c).filter((o) => o.si === +sm.dataset.crgsem).forEach((o) => { const id = o.it.aula; if (id && BYID.has(id) && S.queue.indexOf(id) < 0) { S.queue.push(id); n++; } });
+    salvar(); render(); return toast(n ? n + (n > 1 ? ' aulas entraram' : ' aula entrou') + ' no plano' : 'Já estavam no plano');
+  }
+});
+
 // ---------------- Início ----------------
 function carregar() {
   return fetch('lessons.json', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((j) => {
     META = j; RAW = j.aulas; rebuild(); eqCache.clear(); CUR_AULAS = null; CUR_OUTRAS = null;
     semearDicas();
     aplicarPacotes();
+    migrarMapaProto();
     S.queue = S.queue.filter((id) => BYID.has(id));
+    carregarCronogramas();
     myf.value = S.myf;
     irPara(location.hash.slice(1) || 'foco');
     if (SESSAO && tab !== 'conta') carregarPerfil(); // já entrou antes: confere a sessão e traz nome e faixa
@@ -3245,3 +4418,591 @@ carregar().catch(() => { document.getElementById('main').innerHTML = '<div class
 iniciarSync();
 iniciarAssets();
 document.addEventListener('error', (e) => { if (e.target && e.target.classList && e.target.classList.contains('ytimg')) e.target.remove(); }, true);
+
+
+// ---------------- Mapa de conexões (13/12: saiu do protótipo e entrou no app) ----------------
+// Grafo estilo Obsidian, só no computador: aulas e trechos (aula + início–fim) são bolinhas; de perto viram cartões.
+// "Minhas conexões" têm um motivo (Variação de, Continua em…); as automáticas são calculadas (cinzas tracejadas).
+// Fica em S.mapa = { aulas:[ids], trechos:[{id, aula, ini, fim, nome}], links:[{id, a, b, tipo, nota}], pos:{nó:[x,y]}, mt }
+// Nó = 'a:<id da aula>' ou 't:<id do trecho>'. Sincroniza com o resto do estado (o mais novo pelo mt vence).
+// Função declarada (hoisted): normalizar() a usa logo no carregamento.
+function normMapa(m) {
+  const r = { aulas: [], trechos: [], links: [], pos: {}, mt: 0 };
+  if (!m || typeof m !== 'object') return r;
+  const okId = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{2,40}$/.test(s);
+  const okNo = (s) => typeof s === 'string' && /^[at]:[A-Za-z0-9_-]{2,40}$/.test(s);
+  const seg = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
+  if (Array.isArray(m.aulas)) r.aulas = [...new Set(m.aulas.filter(okId))].slice(0, 2000);
+  if (Array.isArray(m.trechos)) m.trechos.forEach((t) => {
+    if (!t || !okId(t.id) || !okId(t.aula) || !seg(t.ini) || !seg(t.fim) || t.fim <= t.ini || r.trechos.some((o) => o.id === t.id)) return;
+    r.trechos.push({ id: t.id, aula: t.aula, ini: Math.round(t.ini), fim: Math.round(t.fim), nome: String(t.nome || '').trim().slice(0, 120) || 'Trecho' });
+  });
+  const tipos = ['var', 'seq', 'def', 'ctr', 'con', 'base', 'out'];
+  if (Array.isArray(m.links)) m.links.forEach((l) => {
+    if (!l || typeof l.id !== 'string' || !okNo(l.a) || !okNo(l.b) || l.a === l.b || tipos.indexOf(l.tipo) < 0) return;
+    r.links.push({ id: l.id.slice(0, 40), a: l.a, b: l.b, tipo: l.tipo, nota: String(l.nota || '').trim().slice(0, 300) });
+  });
+  if (m.pos && typeof m.pos === 'object') Object.keys(m.pos).slice(0, 3000).forEach((k) => {
+    const p = m.pos[k]; if (okNo(k) && Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])) r.pos[k] = [Math.round(p[0]), Math.round(p[1])];
+  });
+  r.mt = +m.mt || 0;
+  return r;
+}
+// O protótipo (prototipo-mapa.html, no mesmo endereço do app do PC) guardava o mapa à parte: traz uma vez para o app.
+function migrarMapaProto() {
+  if (!LOCAL || S.mapa.aulas.length || S.imp.indexOf('mapa-proto') >= 0) return;
+  let p = null; try { p = JSON.parse(localStorage.getItem('tatame.mapaProto.v1')); } catch (e) { p = null; }
+  if (!p || !Array.isArray(p.aulas) || !p.aulas.length) return;
+  S.mapa = normMapa(p); S.mapa.mt = Date.now(); S.imp.push('mapa-proto'); salvar();
+}
+
+const MAPA_MOT = {
+  var:  { nome: 'Variação de',    cor: '#6366F1', seta: false, trac: false, ex: 'mesma técnica, outro detalhe' },
+  seq:  { nome: 'Continua em',    cor: '#16A34A', seta: true,  trac: false, ex: 'o que eu faço depois' },
+  def:  { nome: 'Defesa contra',  cor: '#DC2626', seta: true,  trac: false, ex: 'uma defende a outra' },
+  ctr:  { nome: 'Contra-ataque',  cor: '#EA580C', seta: true,  trac: false, ex: 'resposta quando ele defende' },
+  con:  { nome: 'Mesmo conceito', cor: '#C026D3', seta: false, trac: true,  ex: 'mesmo princípio' },
+  base: { nome: 'Base para',      cor: '#64748B', seta: true,  trac: false, ex: 'aprender esta antes' },
+  out:  { nome: 'Outro',          cor: '#CA8A04', seta: true,  trac: false, ex: 'você escreve o motivo' },
+};
+const MAPA_AUTO = { ta: 'Trecho ↔ sua aula', pos: 'Mesma posição', cu: 'Aula seguinte do curso', ti: 'Mesmo tipo (defesa, raspagem…)' };
+const MAPA_TIPO_COR = [['drill', 'Drill', '#CA8A04'], ['defesa', 'Defesa', '#2563EB'], ['raspagem', 'Raspagem', '#0D9488'], ['passagem', 'Passagem', '#059669'], ['finalizacao', 'Finalização', '#DB2777'], ['conceito', 'Conceito', '#7C3AED'], ['', 'Outros', '#64748B']];
+const MAPA_POS_PALETA = ['#DB2777', '#2563EB', '#0D9488', '#CA8A04', '#7C3AED', '#EA580C', '#16A34A', '#DC2626', '#64748B', '#0891B2', '#A16207', '#65A30D'];
+// exemplo do protótipo: 19 aulas de omoplata e 6 trechos com os minutos tirados das transcrições
+const MAPA_EXEMPLO = {
+  aulas: 'dJqUteMPH hkybTrEHH Vo8FvYxCS Mg5BiwCmb ZtNzc3wyv p9e0TaDhb Jyqj4r2Xp ho3gDJ8np IKOsByEpY KrjgA99x8 Gp5KkGpYC R6IddDhC0 ATfn8jutq S9YWZeuwW N0D0vJ871 Snj9jWaVP lzvgqSCmv qGqBmIcrL h9QRj5yMz'.split(' '),
+  trechos: [
+    { id: 'canela1', aula: 'hkybTrEHH', ini: 104, fim: 116, nome: 'Mobilidade ruim: puxa a canela' },
+    { id: 'quadril', aula: 'hkybTrEHH', ini: 59, fim: 116, nome: 'Entrada pelo quadril' },
+    { id: 'aranha', aula: 'hkybTrEHH', ini: 184, fim: 231, nome: 'Entrada pela aranha' },
+    { id: 'dobra', aula: 'hkybTrEHH', ini: 235, fim: 259, nome: 'Estica, puxa e dobra' },
+    { id: 'estr', aula: 'Vo8FvYxCS', ini: 38, fim: 172, nome: 'Ameaça o pescoço, pega o ombro' },
+    { id: 'canela2', aula: 'Vo8FvYxCS', ini: 321, fim: 332, nome: 'Sem alongamento: cata a canela' },
+  ],
+  links: [
+    ['t:canela1', 't:canela2', 'var', 'Puxar a canela quando falta mobilidade'], ['a:dJqUteMPH', 't:quadril', 'var', 'Mesma entrada, explicada com mais detalhe'],
+    ['t:aranha', 'a:ZtNzc3wyv', 'var', ''], ['t:dobra', 'a:h9QRj5yMz', 'var', 'Ajuste final da finalização'], ['t:estr', 'a:qGqBmIcrL', 'con', 'Uma ameaça abre a outra'],
+    ['a:hkybTrEHH', 'a:p9e0TaDhb', 'seq', 'Se ele tirar o ombro, vou pro braço'], ['a:hkybTrEHH', 'a:Jyqj4r2Xp', 'seq', ''], ['a:hkybTrEHH', 'a:ho3gDJ8np', 'seq', 'Se ele rolar, pego as costas'],
+    ['a:hkybTrEHH', 'a:IKOsByEpY', 'seq', 'Se for pesado e não descer, raspo'], ['a:KrjgA99x8', 'a:IKOsByEpY', 'var', ''], ['a:Gp5KkGpYC', 'a:dJqUteMPH', 'def', ''],
+    ['a:R6IddDhC0', 'a:hkybTrEHH', 'def', 'Ele gira para sair'], ['a:ATfn8jutq', 'a:hkybTrEHH', 'def', ''], ['a:S9YWZeuwW', 'a:R6IddDhC0', 'ctr', 'Quando ele gira para sair, eu raspo'],
+    ['a:N0D0vJ871', 'a:hkybTrEHH', 'ctr', ''], ['a:Snj9jWaVP', 'a:hkybTrEHH', 'base', 'Mobilidade de quadril antes'], ['a:Mg5BiwCmb', 'a:lzvgqSCmv', 'con', 'Adaptar a omoplata ao pesado'], ['a:Mg5BiwCmb', 'a:IKOsByEpY', 'con', 'Pesado'],
+  ],
+};
+
+// estado da tela (não vai para a conta): câmera, filtros, seleção. Posições e conexões ficam em S.mapa.
+const MC = {
+  nodes: [], nmap: new Map(), edges: [], alfa: 0, novos: false, pedido: false, cv: null, ctx: null, el: null, W: 0, H: 0, dpr: 1, imgs: new Map(), cores: null, posCor: new Map(),
+  cam: null, sel: null, hover: null, ligar: null, tr: null, modal: null,
+  ui: Object.assign({ auto: { ta: true, pos: false, cu: false, ti: false }, mot: { var: true, seq: true, def: true, ctr: true, con: true, base: true, out: true }, fPos: '', fMod: '', corPor: 'tipo' }, lsGet('mapaFiltro', {})),
+  arr: { no: null, fundo: false, sx: 0, sy: 0, moveu: false, dx: 0, dy: 0 },
+};
+function salvarFiltroMapa() { const u = MC.ui; lsSet('mapaFiltro', { auto: u.auto, mot: u.mot, fPos: u.fPos, fMod: u.fMod, corPor: u.corPor }); }
+function mapaTitulo(x) {
+  let t = String(x.t || '').replace(/^\s*(aula\s*)?\d+(\.\d+)?\s*[-–.]?\s*/i, '');
+  const partes = t.split(' - '), curso = semAcento(x.c);
+  // tira o que repete o curso e a faixa: "Omoplata - Faixa branca - Quatro formas…" vira "Quatro formas…"
+  while (partes.length > 1 && (curso.includes(semAcento(partes[0]).trim()) || /^faixa (branca|azul|roxa|marrom|preta)$/.test(semAcento(partes[0]).trim()))) partes.shift();
+  if (partes.length > 1 && curso.includes(semAcento(partes[partes.length - 1]).slice(0, 12))) partes.pop();
+  return partes.join(' - ').replace(/^[^▶]*▶\s*/, '') || x.t;
+}
+function mapaRotulo(id) { const n = MC.nmap.get(id); if (!n) return '?'; return n.kind === 'trecho' ? '⏱ ' + n.tr.nome : mapaTitulo(n.x0); }
+function mapaTipoPrincipal(x) { const ts = x.tipo || []; for (const [k] of MAPA_TIPO_COR) if (k && ts.some((t) => t.indexOf(k) === 0)) return k; return ''; }
+function mapaCorPos(k) { if (!MC.posCor.has(k)) MC.posCor.set(k, MAPA_POS_PALETA[MC.posCor.size % MAPA_POS_PALETA.length]); return MC.posCor.get(k); }
+function mapaCorNo(n) {
+  if (MC.ui.corPor === 'pos') return mapaCorPos((n.x0.pos || []).find((p) => p !== 'geral') || 'geral');
+  const tp = mapaTipoPrincipal(n.x0); return (MAPA_TIPO_COR.find((t) => t[0] === tp) || MAPA_TIPO_COR[MAPA_TIPO_COR.length - 1])[2];
+}
+
+// monta as bolinhas a partir de S.mapa (mantém onde já estavam)
+function mapaMontar() {
+  const M = S.mapa, velhos = new Map(MC.nodes.map((n) => [n.id, n]));
+  const ns = [];
+  M.aulas.forEach((id) => { const x = BYID.get(id); if (x) ns.push({ id: 'a:' + id, kind: 'aula', x0: x }); });
+  M.trechos.forEach((t) => { const x = BYID.get(t.aula); if (x) ns.push({ id: 't:' + t.id, kind: 'trecho', x0: x, tr: t }); });
+  const nmap = new Map(ns.map((n) => [n.id, n]));
+  ns.forEach((n, i) => {
+    n.w = n.kind === 'aula' ? 210 : 172; n.th = Math.round(n.w * 9 / 16); n.h = n.th + (n.kind === 'aula' ? 82 : 74);
+    const v = velhos.get(n.id), p = M.pos[n.id];
+    if (v) { n.x = v.x; n.y = v.y; } else if (p) { n.x = p[0]; n.y = p[1]; }
+    else {
+      MC.novos = true;
+      const a = n.kind === 'trecho' && (nmap.get('a:' + n.tr.aula));
+      if (a && (a.x != null)) { n.x = a.x + (Math.random() - 0.5) * 200; n.y = a.y + 160 + Math.random() * 60; }
+      else { const ang = i * 2.399, r = 140 * Math.sqrt(i + 1); n.x = Math.cos(ang) * r; n.y = Math.sin(ang) * r; }
+    }
+    n.vx = 0; n.vy = 0;
+  });
+  MC.nodes = ns; MC.nmap = nmap;
+  mapaArestas();
+}
+function mapaArestas() {
+  const E = S.mapa.links.filter((l) => MC.nmap.has(l.a) && MC.nmap.has(l.b)).map((l) => ({ a: l.a, b: l.b, tipo: l.tipo, nota: l.nota, meu: true, id: l.id }));
+  MC.nodes.forEach((n) => { if (n.kind === 'trecho') E.push({ a: n.id, b: 'a:' + n.tr.aula, tipo: 'ta', auto: true }); });
+  const aulas = MC.nodes.filter((n) => n.kind === 'aula');
+  for (let i = 0; i < aulas.length; i++) for (let j = i + 1; j < aulas.length; j++) {
+    const p = aulas[i].x0, q = aulas[j].x0;
+    if ((p.pos || []).some((k) => k !== 'geral' && (q.pos || []).indexOf(k) >= 0)) E.push({ a: aulas[i].id, b: aulas[j].id, tipo: 'pos', auto: true });
+    const tp = mapaTipoPrincipal(p); if (tp && tp !== 'finalizacao' && tp === mapaTipoPrincipal(q)) E.push({ a: aulas[i].id, b: aulas[j].id, tipo: 'ti', auto: true });
+  }
+  const porCurso = new Map();
+  aulas.forEach((n) => { const c = n.x0.c; if (!porCurso.has(c)) porCurso.set(c, []); porCurso.get(c).push(n); });
+  porCurso.forEach((xs) => { xs.sort((p, q) => String(p.x0.path).localeCompare(String(q.x0.path), 'pt', { numeric: true })); for (let i = 1; i < xs.length; i++) E.push({ a: xs[i - 1].id, b: xs[i].id, tipo: 'cu', auto: true }); });
+  MC.edges = E;
+}
+function mapaArestaVisivel(e) { return e.auto ? MC.ui.auto[e.tipo] : MC.ui.mot[e.tipo]; }
+function mapaPassa(n) {
+  const x = n.x0, u = MC.ui;
+  if (u.fPos && (x.pos || []).indexOf(u.fPos) < 0) return false;
+  if (u.fMod && x.mod !== 'a' && x.mod !== u.fMod) return false;
+  return true;
+}
+// guarda as posições e o mapa na conta
+function mapaGravar() {
+  MC.nodes.forEach((n) => { S.mapa.pos[n.id] = [Math.round(n.x), Math.round(n.y)]; });
+  const vivos = new Set(MC.nodes.map((n) => n.id)); Object.keys(S.mapa.pos).forEach((k) => { if (!vivos.has(k)) delete S.mapa.pos[k]; });
+  S.mapa.mt = Date.now(); salvar();
+}
+
+// ---- física (força) ----
+function mapaAquecer(a) { MC.alfa = Math.max(MC.alfa, a || 0.6); mapaPedir(); }
+function mapaPasso() {
+  const ns = MC.nodes, n = ns.length, A = MC.alfa;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const p = ns[i], q = ns[j]; let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy; if (d2 < 1) { dx = Math.random(); dy = Math.random(); d2 = 1; }
+    const d = Math.sqrt(d2), minD = (p.w + q.w) * 0.62;
+    let f = 260000 / d2; if (d < minD) f += (minD - d) * 0.6;
+    const fx = dx / d * f * A, fy = dy / d * f * A;
+    p.vx -= fx; p.vy -= fy; q.vx += fx; q.vy += fy;
+  }
+  MC.edges.forEach((e) => {
+    if (!mapaArestaVisivel(e) && !(e.meu || e.tipo === 'ta')) return;
+    const p = MC.nmap.get(e.a), q = MC.nmap.get(e.b); if (!p || !q) return;
+    const L0 = e.tipo === 'ta' ? 190 : e.auto ? 420 : 340, k = e.tipo === 'ta' ? 0.12 : e.auto ? 0.004 : 0.02;
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1, f = (d - L0) * k * A;
+    p.vx += dx / d * f; p.vy += dy / d * f; q.vx -= dx / d * f; q.vy -= dy / d * f;
+  });
+  ns.forEach((p) => {
+    p.vx -= p.x * 0.004 * A; p.vy -= p.y * 0.004 * A;
+    if (p === MC.arr.no) { p.vx = p.vy = 0; return; }
+    p.vx *= 0.6; p.vy *= 0.6; p.x += p.vx; p.y += p.vy;
+  });
+  MC.alfa *= 0.985;
+}
+
+// ---- miniatura da aula (folha de miniaturas do curso) ----
+function mapaFolha(x) {
+  const M = META && META.mini, sp = M && x.th && M.img[x.th[0]]; if (!sp) return null;
+  let im = MC.imgs.get(sp.f);
+  if (!im) { im = new Image(); im.onload = mapaPedir; im.src = sp.f; MC.imgs.set(sp.f, im); }
+  if (!im.complete || !im.naturalWidth) return null;
+  const cols = Math.min(M.cols, sp.n), rows = Math.ceil(sp.n / M.cols), sw = im.naturalWidth / cols, sh = im.naturalHeight / rows, i = x.th[1];
+  return { im, sx: (i % M.cols) * sw, sy: Math.floor(i / M.cols) * sh, sw, sh };
+}
+
+// ---- desenho ----
+function mapaPedir() { if (!MC.pedido) { MC.pedido = true; requestAnimationFrame(mapaQuadro); } }
+function mapaQuadro() {
+  MC.pedido = false;
+  if (!MC.cv || !document.body.contains(MC.cv)) return; // saiu da tela do mapa
+  if (MC.alfa > 0.02) {
+    for (let i = 0; i < 2; i++) mapaPasso();
+    if (MC.alfa <= 0.02 && MC.novos) { MC.novos = false; mapaGravar(); }
+    mapaPedir();
+  }
+  mapaDesenhar();
+}
+function mapaTamanho() {
+  if (!MC.cv || !MC.el) return;
+  const h = document.querySelector('header');
+  MC.el.style.setProperty('--mapatop', (window.innerWidth < 900 && h ? Math.max(0, h.getBoundingClientRect().bottom) : 0) + 'px');
+  const r = MC.cv.getBoundingClientRect();
+  MC.dpr = window.devicePixelRatio || 1; MC.W = r.width; MC.H = r.height;
+  MC.cv.width = Math.round(r.width * MC.dpr); MC.cv.height = Math.round(r.height * MC.dpr);
+  mapaPedir();
+}
+function mapaLerCores() {
+  const cs = getComputedStyle(document.documentElement), v = (k, d) => (cs.getPropertyValue(k) || '').trim() || d;
+  MC.cores = { bg: v('--sunk', '#E5DEC9'), card: v('--surface', '#FAF8F3'), ink: v('--ink', '#1B2A4A'), muted: v('--muted', '#5A6270'), line: v('--line', 'rgba(27,42,74,.2)'), accent: v('--accent', '#B8292F') };
+}
+function mapaCartao() { return MC.cam.k >= 0.55; }
+function mapaVizinhos(id) { const s = new Set([id]); MC.edges.forEach((e) => { if (!mapaArestaVisivel(e)) return; if (e.a === id) s.add(e.b); if (e.b === id) s.add(e.a); }); return s; }
+function mapaBorda(n, ux, uy) {
+  const k = MC.cam.k;
+  if (!mapaCartao()) { const r = (n.kind === 'aula' ? 11 : 8) / k + 3 / k; return [n.x + ux * r, n.y + uy * r]; }
+  const hw = n.w / 2 + 4, hh = n.h / 2 + 4, t = Math.min(ux ? hw / Math.abs(ux) : 1e9, uy ? hh / Math.abs(uy) : 1e9);
+  return [n.x + ux * t, n.y + uy * t];
+}
+function mapaRR(x, y, w, h, r) { const c = MC.ctx; c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function mapaQuebra(txt, max, linhas) {
+  const c = MC.ctx, ps = String(txt).split(/\s+/), out = []; let l = '';
+  for (const p of ps) { const t = l ? l + ' ' + p : p; if (c.measureText(t).width > max && l) { out.push(l); l = p; if (out.length === linhas) break; } else l = t; }
+  if (out.length < linhas && l) out.push(l);
+  if (out.length === linhas && ps.join(' ') !== out.join(' ')) { let u = out[linhas - 1]; while (c.measureText(u + '…').width > max && u.length) u = u.slice(0, -1); out[linhas - 1] = u + '…'; }
+  return out;
+}
+function mapaDesenhar() {
+  const ctx = MC.ctx, C = MC.cores, W = MC.W, H = MC.H, CAM = MC.cam, D = MC.dpr;
+  ctx.setTransform(D, 0, 0, D, 0, 0);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const passoG = 40 * CAM.k;
+  if (passoG > 14) { ctx.globalAlpha = 0.12; ctx.fillStyle = C.ink; const ox = ((W / 2 + CAM.x * CAM.k) % passoG + passoG) % passoG, oy = ((H / 2 + CAM.y * CAM.k) % passoG + passoG) % passoG; for (let x = ox; x < W; x += passoG) for (let y = oy; y < H; y += passoG) ctx.fillRect(x, y, 1.5, 1.5); ctx.globalAlpha = 1; }
+  ctx.setTransform(D * CAM.k, 0, 0, D * CAM.k, D * (W / 2 + CAM.x * CAM.k), D * (H / 2 + CAM.y * CAM.k));
+  const foco = MC.hover || MC.sel, viz = foco ? mapaVizinhos(foco) : null, k = CAM.k, cartao = mapaCartao();
+  // arestas: pares repetidos ganham curvas diferentes
+  const pares = new Map(), vis = MC.edges.filter(mapaArestaVisivel), chave = (e) => (e.a < e.b ? e.a + '|' + e.b : e.b + '|' + e.a);
+  vis.forEach((e) => { const ch = chave(e); e._i = pares.get(ch) || 0; pares.set(ch, e._i + 1); });
+  const rotulos = [];
+  vis.forEach((e) => {
+    const p = MC.nmap.get(e.a), q = MC.nmap.get(e.b); if (!p || !q) return;
+    const nPar = pares.get(chave(e));
+    const apagado = (viz && !(viz.has(e.a) && viz.has(e.b) && (e.a === foco || e.b === foco))) || !mapaPassa(p) || !mapaPassa(q);
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    const off = (e._i - (nPar - 1) / 2) * 46;
+    const mx = (p.x + q.x) / 2 - uy * off, my = (p.y + q.y) / 2 + ux * off;
+    const a1 = Math.hypot(mx - p.x, my - p.y) || 1, b1 = Math.hypot(q.x - mx, q.y - my) || 1;
+    const [x1, y1] = mapaBorda(p, (mx - p.x) / a1, (my - p.y) / a1), [x2, y2] = mapaBorda(q, (mx - q.x) / b1, (my - q.y) / b1);
+    const m = e.auto ? null : MAPA_MOT[e.tipo], kk = Math.max(k, 0.4);
+    ctx.globalAlpha = apagado ? 0.08 : e.auto ? 0.5 : 0.95;
+    ctx.strokeStyle = m ? m.cor : C.muted; ctx.lineWidth = (m ? 2.4 : 1.3) / kk;
+    ctx.setLineDash(e.auto || (m && m.trac) ? [7 / kk, 6 / kk] : []);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x2, y2); ctx.stroke(); ctx.setLineDash([]);
+    if (m && m.seta) { const tx = x2 - mx, ty = y2 - my, tl = Math.hypot(tx, ty) || 1, ax = tx / tl, ay = ty / tl, s = 12 / Math.max(k, 0.45); ctx.fillStyle = m.cor; ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 - ax * s - ay * s * 0.55, y2 - ay * s + ax * s * 0.55); ctx.lineTo(x2 - ax * s + ay * s * 0.55, y2 - ay * s - ax * s * 0.55); ctx.closePath(); ctx.fill(); }
+    if (m && !apagado && (k >= 0.8 || (foco && (e.a === foco || e.b === foco)))) rotulos.push({ x: 0.25 * x1 + 0.5 * mx + 0.25 * x2, y: 0.25 * y1 + 0.5 * my + 0.25 * y2, t: m.nome, c: m.cor });
+  });
+  ctx.globalAlpha = 1;
+  // bolinhas / cartões
+  MC.nodes.forEach((n) => {
+    const apagado = !mapaPassa(n) || (viz && !viz.has(n.id));
+    ctx.globalAlpha = apagado ? 0.18 : 1;
+    const cor = mapaCorNo(n), sel = MC.sel === n.id, hov = MC.hover === n.id, lig = MC.ligar === n.id;
+    if (!cartao) {
+      const r = (n.kind === 'aula' ? 11 : 8) / k;
+      ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fillStyle = n.kind === 'aula' ? cor : C.card; ctx.fill();
+      if (n.kind === 'trecho') { ctx.lineWidth = 3 / k; ctx.strokeStyle = cor; ctx.stroke(); }
+      if (sel || hov || lig) { ctx.lineWidth = 3 / k; ctx.strokeStyle = lig ? C.accent : C.ink; ctx.beginPath(); ctx.arc(n.x, n.y, r + 4 / k, 0, Math.PI * 2); ctx.stroke(); }
+      if (k > 0.3 || sel || hov) {
+        ctx.font = '500 ' + (12.5 / k) + 'px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = C.ink;
+        mapaQuebra(n.kind === 'trecho' ? '⏱ ' + n.tr.nome : mapaTitulo(n.x0), 170 / k, 2).forEach((l, i) => ctx.fillText(l, n.x, n.y + r + 5 / k + i * 15 / k));
+      }
+      return;
+    }
+    const x = n.x - n.w / 2, y = n.y - n.h / 2;
+    ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+    mapaRR(x, y, n.w, n.h, 14); ctx.fillStyle = C.card; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.lineWidth = sel || hov || lig ? 3 : 1.5; ctx.strokeStyle = lig ? C.accent : sel || hov ? C.ink : n.kind === 'trecho' ? cor : C.line;
+    if (n.kind === 'trecho') ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.save(); mapaRR(x + 6, y + 6, n.w - 12, n.th - 6, 10); ctx.clip();
+    const f = mapaFolha(n.x0);
+    if (f) ctx.drawImage(f.im, f.sx, f.sy, f.sw, f.sh, x + 6, y + 6, n.w - 12, n.th - 6); else { ctx.fillStyle = C.bg; ctx.fillRect(x + 6, y + 6, n.w - 12, n.th - 6); }
+    ctx.restore();
+    ctx.fillStyle = cor; mapaRR(x + 12, y + 12, 34, 6, 3); ctx.fill();
+    const tt = n.kind === 'trecho' ? '⏱ ' + tempo(n.tr.ini) + '–' + tempo(n.tr.fim) : Math.round(n.x0.min || 0) + ' min';
+    ctx.font = '700 11px "Space Mono", monospace'; const tw = ctx.measureText(tt).width + 12;
+    ctx.fillStyle = 'rgba(13,21,38,.85)'; mapaRR(x + n.w - 12 - tw, y + n.th - 26, tw, 20, 10); ctx.fill();
+    ctx.fillStyle = n.kind === 'trecho' ? '#E9C46A' : '#F4F1EA'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(tt, x + n.w - 6 - tw, y + n.th - 16);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = C.ink; ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+    mapaQuebra(n.kind === 'trecho' ? n.tr.nome : mapaTitulo(n.x0), n.w - 20, 2).forEach((l, i) => ctx.fillText(l, x + 10, y + n.th + 6 + i * 16));
+    ctx.font = '500 10.5px "Plus Jakarta Sans", sans-serif';
+    const tipos = n.x0.tipo || [];
+    const tags = (n.kind === 'trecho' ? ['de: ' + mapaTitulo(n.x0)] : []).concat((n.x0.pos || []).filter((p) => p !== 'geral').map((p) => POSL[p] || p), tipos.filter((t) => t !== 'finalizacao' || tipos.length === 1).map((t) => TIPOL[t] || t), n.x0.mod === 'k' || n.x0.mod === 'n' ? [MODL[n.x0.mod]] : []);
+    let tx = x + 10; const ty = y + n.h - 24;
+    for (const t of tags.slice(0, 3)) {
+      let s = t; while (ctx.measureText(s).width > 120 && s.length > 4) s = s.slice(0, -2); if (s !== t) s += '…';
+      const w = ctx.measureText(s).width + 12; if (tx + w > x + n.w - 8) break;
+      ctx.globalAlpha = (apagado ? 0.18 : 1) * 0.08; ctx.fillStyle = C.ink; mapaRR(tx, ty, w, 18, 9); ctx.fill();
+      ctx.globalAlpha = (apagado ? 0.18 : 1) * 0.85; ctx.textBaseline = 'middle'; ctx.fillText(s, tx + 6, ty + 9.5); tx += w + 5;
+    }
+  });
+  ctx.globalAlpha = 1;
+  const fs = 11 / Math.max(k, 0.8);
+  ctx.font = '700 ' + fs + 'px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  rotulos.forEach((r) => { const w = ctx.measureText(r.t).width + 12 / Math.max(k, 0.8); ctx.fillStyle = C.card; mapaRR(r.x - w / 2, r.y - fs * 0.9, w, fs * 1.8, fs * 0.9); ctx.fill(); ctx.strokeStyle = r.c; ctx.lineWidth = 1.2 / Math.max(k, 0.8); ctx.stroke(); ctx.fillStyle = r.c; ctx.fillText(r.t, r.x, r.y + 0.5); });
+}
+
+// ---- a tela ----
+function vMapa() {
+  if (!PC) return '<h2 class="mapah">Mapa de conexões</h2><div class="empty">O mapa de conexões é para o computador (mouse e tela grande). Abra o Tatame no PC para ver e ligar as aulas.</div>';
+  const vazio = !S.mapa.aulas.length && !S.mapa.trechos.length;
+  return '<div class="mapa" id="mapa">' +
+    '<div class="mtop"><h2>Mapa de conexões</h2>' +
+      '<div class="mbusca"><input id="mbq" type="search" placeholder="+ Pôr uma aula da biblioteca no mapa…" autocomplete="off" aria-label="Procurar aula para pôr no mapa"><div class="mres" id="mres" hidden></div></div>' +
+      '<label class="mcor">Cor das bolinhas <select id="mcorpor"><option value="tipo"' + (MC.ui.corPor === 'tipo' ? ' selected' : '') + '>por tipo</option><option value="pos"' + (MC.ui.corPor === 'pos' ? ' selected' : '') + '>por posição</option></select></label>' +
+      '<button class="btn" data-mp="centro">Centralizar</button></div>' +
+    '<canvas id="mcv"></canvas>' +
+    '<aside class="mleg" id="mleg" aria-label="Legenda e filtros do mapa"></aside>' +
+    '<aside class="mpainel" id="mpainel" hidden></aside>' +
+    '<div class="maviso" id="maviso" hidden></div>' +
+    (vazio ? '<div class="mvazio"><h3>Seu mapa está vazio</h3><p>Procure uma aula no campo lá em cima para pôr no mapa. Depois abra a aula e use <b>🔗 Ligar a outra bolinha</b>.</p><button class="btn primary" data-mp="exemplo">Começar com o exemplo da omoplata</button></div>' : '') +
+    '<div class="mdica">Roda do mouse: zoom (de perto viram cartões) · arraste o fundo para andar · arraste uma bolinha para mudar de lugar · clique para abrir</div>' +
+    '<div id="mmodal"></div></div>';
+}
+// depois de desenhar a tela: liga o canvas e os cliques (a tela é refeita a cada render)
+function ligarMapa() {
+  document.body.classList.add('commapa');
+  const el = document.getElementById('mapa'); if (!el) { MC.cv = null; return; }
+  MC.el = el; MC.cv = document.getElementById('mcv'); MC.ctx = MC.cv.getContext('2d');
+  mapaLerCores();
+  const primeira = !MC.cam;
+  if (primeira) MC.cam = { x: 0, y: 0, k: 0.75 };
+  mapaMontar(); mapaLegenda(); mapaTamanho();
+  if (MC.novos && MC.nodes.length) { MC.alfa = 1; for (let i = 0; i < 400; i++) mapaPasso(); MC.novos = false; mapaGravar(); }
+  else MC.alfa = Math.max(MC.alfa, 0.05);
+  if (primeira) mapaCentralizar();
+  if (MC.sel && !MC.nmap.has(MC.sel)) MC.sel = null;
+  if (MC.sel) mapaPainel();
+  if (MC.ligar) mapaComecarLigar(MC.ligar);
+  const cv = MC.cv;
+  cv.addEventListener('pointerdown', mapaDown); cv.addEventListener('pointermove', mapaMove); cv.addEventListener('pointerup', mapaUp);
+  cv.addEventListener('pointerleave', () => { if (MC.hover) { MC.hover = null; mapaPedir(); } });
+  cv.addEventListener('wheel', mapaRoda, { passive: false });
+  el.addEventListener('click', mapaClique); el.addEventListener('change', mapaMuda); el.addEventListener('input', mapaDigita);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(mapaPedir);
+  mapaPedir();
+}
+function sairDoMapa() { document.body.classList.remove('commapa'); MC.cv = null; MC.el = null; }
+window.addEventListener('resize', () => { if (tab === 'mapa' && MC.cv) mapaTamanho(); });
+if (window.matchMedia) { const mq = window.matchMedia('(prefers-color-scheme: dark)'); const f = () => { if (MC.cv) { mapaLerCores(); mapaPedir(); } }; if (mq.addEventListener) mq.addEventListener('change', f); }
+
+function mapaMundo(ev) { const r = MC.cv.getBoundingClientRect(), C = MC.cam; return [(ev.clientX - r.left - MC.W / 2) / C.k - C.x, (ev.clientY - r.top - MC.H / 2) / C.k - C.y]; }
+function mapaNoEm(px, py) {
+  for (let i = MC.nodes.length - 1; i >= 0; i--) {
+    const n = MC.nodes[i];
+    if (mapaCartao()) { if (Math.abs(px - n.x) <= n.w / 2 && Math.abs(py - n.y) <= n.h / 2) return n; }
+    else { const r = 16 / MC.cam.k; if ((px - n.x) ** 2 + (py - n.y) ** 2 <= r * r) return n; }
+  }
+  return null;
+}
+function mapaDown(ev) {
+  const A = MC.arr; MC.cv.setPointerCapture(ev.pointerId);
+  const [px, py] = mapaMundo(ev), n = mapaNoEm(px, py);
+  A.sx = ev.clientX; A.sy = ev.clientY; A.moveu = false;
+  if (n) { A.no = n; A.dx = px - n.x; A.dy = py - n.y; } else { A.fundo = true; MC.cv.classList.add('arrasta'); }
+  const r = document.getElementById('mres'); if (r) r.hidden = true;
+}
+function mapaMove(ev) {
+  const A = MC.arr, [px, py] = mapaMundo(ev);
+  if (Math.abs(ev.clientX - A.sx) + Math.abs(ev.clientY - A.sy) > 4) A.moveu = true;
+  if (A.no && A.moveu) { A.no.x = px - A.dx; A.no.y = py - A.dy; mapaAquecer(0.25); return; }
+  if (A.fundo) { MC.cam.x += ev.movementX / MC.cam.k; MC.cam.y += ev.movementY / MC.cam.k; mapaPedir(); return; }
+  const n = mapaNoEm(px, py), h = n ? n.id : null; if (h !== MC.hover) { MC.hover = h; mapaPedir(); }
+  MC.cv.style.cursor = MC.ligar ? 'crosshair' : n ? 'pointer' : '';
+}
+function mapaUp() {
+  const A = MC.arr, n = A.no, clique = !A.moveu, eraFundo = A.fundo;
+  A.no = null; A.fundo = false; MC.cv.classList.remove('arrasta');
+  if (n && !clique) { mapaGravar(); return; }
+  if (!clique || (!n && !eraFundo)) return;
+  if (MC.ligar) { if (n && n.id !== MC.ligar) mapaEscolherMotivo(MC.ligar, n.id); else if (!n) mapaCancelarLigar(); return; }
+  mapaSelecionar(n ? n.id : null);
+}
+function mapaRoda(ev) {
+  ev.preventDefault(); const [px, py] = mapaMundo(ev), C = MC.cam;
+  C.k = Math.min(2.2, Math.max(0.15, C.k * Math.exp(-ev.deltaY * 0.0015)));
+  const r = MC.cv.getBoundingClientRect(); C.x = (ev.clientX - r.left - MC.W / 2) / C.k - px; C.y = (ev.clientY - r.top - MC.H / 2) / C.k - py;
+  mapaPedir();
+}
+function mapaLivre() { return { esq: 260, dir: MC.sel ? 420 : 0 }; }
+function mapaCentralizar() {
+  const ns = MC.nodes.filter(mapaPassa), C = MC.cam; if (!ns.length) { C.x = 0; C.y = 0; mapaPedir(); return; }
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  ns.forEach((n) => { x0 = Math.min(x0, n.x - n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); x1 = Math.max(x1, n.x + n.w / 2); y1 = Math.max(y1, n.y + n.h / 2); });
+  const L0 = mapaLivre(), livreW = Math.max(200, MC.W - L0.esq - L0.dir);
+  C.k = Math.min(1.1, Math.max(0.15, Math.min(livreW / (x1 - x0 + 80), MC.H / (y1 - y0 + 80))));
+  C.x = -(x0 + x1) / 2 + (L0.esq - L0.dir) / 2 / C.k; C.y = -(y0 + y1) / 2; mapaPedir();
+}
+function mapaFocar(id) { const n = MC.nmap.get(id); if (!n) return; const L0 = mapaLivre(); MC.cam.x = -n.x + (L0.esq - L0.dir) / 2 / MC.cam.k; MC.cam.y = -n.y; mapaPedir(); }
+
+// ---- legenda e filtros ----
+function mapaLegenda() {
+  const el = document.getElementById('mleg'); if (!el) return;
+  const u = MC.ui, conta = (t) => S.mapa.links.filter((l) => l.tipo === t).length;
+  const amostra = (cor, trac) => '<span class="mamostra' + (trac ? ' trac' : '') + '" style="border-color:' + cor + '"></span>';
+  const posUsadas = [...new Set(MC.nodes.flatMap((n) => n.x0.pos || []))].sort((a, b) => String(POSL[a] || a).localeCompare(String(POSL[b] || b)));
+  let h = '<h3>Minhas conexões</h3>' + Object.keys(MAPA_MOT).map((k) => '<label><input type="checkbox" data-mmot="' + k + '"' + (u.mot[k] ? ' checked' : '') + '>' + amostra(MAPA_MOT[k].cor, MAPA_MOT[k].trac) + MAPA_MOT[k].nome + (MAPA_MOT[k].seta ? ' →' : '') + '<span class="n">' + conta(k) + '</span></label>').join('') +
+    '<h3>Automáticas</h3>' + Object.keys(MAPA_AUTO).map((k) => '<label><input type="checkbox" data-mauto="' + k + '"' + (u.auto[k] ? ' checked' : '') + '>' + amostra('var(--muted)', true) + MAPA_AUTO[k] + '<span class="n">' + MC.edges.filter((e) => e.tipo === k).length + '</span></label>').join('') +
+    '<p class="note">As automáticas são calculadas pelo app (linhas cinzas tracejadas). Ligue só a que quiser ver.</p>' +
+    '<h3>Mostrar</h3><select id="mfpos" aria-label="Filtrar por posição"><option value="">Todas as posições</option>' + posUsadas.map((p) => '<option value="' + esc(p) + '"' + (u.fPos === p ? ' selected' : '') + '>' + esc(POSL[p] || p) + '</option>').join('') + '</select>' +
+    '<select id="mfmod" aria-label="Filtrar por kimono ou NO GI"><option value="">Kimono e NO GI</option><option value="k"' + (u.fMod === 'k' ? ' selected' : '') + '>Só kimono</option><option value="n"' + (u.fMod === 'n' ? ' selected' : '') + '>Só NO GI</option></select>' +
+    '<h3>Cor das bolinhas</h3>';
+  if (u.corPor === 'tipo') h += MAPA_TIPO_COR.map((t) => '<span class="mcorl"><span class="mbola" style="background:' + t[2] + '"></span>' + t[1] + '</span>').join('');
+  else h += posUsadas.filter((p) => p !== 'geral').concat(['geral']).map((p) => '<span class="mcorl"><span class="mbola" style="background:' + mapaCorPos(p) + '"></span>' + esc(POSL[p] || p) + '</span>').join('');
+  h += '<span class="mcorl"><span class="mbola trac"></span>Trecho (borda tracejada)</span>';
+  if (MC.nodes.length) h += '<p class="mrod">' + S.mapa.aulas.length + ' aulas · ' + S.mapa.trechos.length + ' trechos · ' + S.mapa.links.length + ' conexões<br><button class="lk" data-mp="esvaziar">Esvaziar o mapa</button></p>';
+  el.innerHTML = h;
+}
+
+// ---- painel da bolinha aberta ----
+function mapaSelecionar(id) {
+  MC.sel = id; MC.tr = null; mapaPedir();
+  const p = document.getElementById('mpainel'); if (!p) return;
+  if (!id) { p.hidden = true; p.innerHTML = ''; return; }
+  mapaPainel();
+}
+function mapaMini(x, ini, fim) {
+  const M = META && META.mini, sp = M && x.th && M.img[x.th[0]];
+  let st = '';
+  if (sp) { const i = x.th[1], cols = Math.min(M.cols, sp.n), rows = Math.ceil(sp.n / M.cols), px = cols > 1 ? (i % M.cols) / (cols - 1) * 100 : 0, py = rows > 1 ? Math.floor(i / M.cols) / (rows - 1) * 100 : 0; st = ' style="background-image:url(&quot;' + esc(sp.f) + '&quot;);background-size:' + cols * 100 + '% ' + rows * 100 + '%;background-position:' + px.toFixed(3) + '% ' + py.toFixed(3) + '%"'; }
+  const link = LOCAL ? '<button class="btn" data-mp="vlc">Abrir no VLC</button>' : '<a class="btn" href="' + urlNoPC(x.id, ini, fim) + '" target="_blank" rel="noopener">Abrir no PC</a>';
+  return '<div class="mthumb"' + st + '></div><p class="note">' + (LOCAL ? 'Este vídeo não toca no navegador; abre no VLC.' : 'O vídeo toca no Tatame do PC (o que abre pelo "Abrir Tatame.bat").') + ' ' + link + '</p>';
+}
+function mapaPainel() {
+  const el = document.getElementById('mpainel'), n = MC.nmap.get(MC.sel); if (!el) return; if (!n) return mapaSelecionar(null);
+  const x = n.x0, ini = n.kind === 'trecho' ? n.tr.ini : (x.ini || 0), fim = n.kind === 'trecho' ? n.tr.fim : null, TR = MC.tr;
+  const minhas = S.mapa.links.filter((l) => l.a === n.id || l.b === n.id);
+  const autos = MC.edges.filter((e) => e.auto && MC.ui.auto[e.tipo] && (e.a === n.id || e.b === n.id));
+  const tags = (x.pos || []).map((p) => POSL[p] || p).concat((x.tipo || []).map((t) => TIPOL[t] || t), [MODL[x.mod] || 'Kimono e NO GI']);
+  const toca = LOCAL && tocaNoNavegador(x);
+  let h = '<button class="btn mfechar" data-mp="fechar">Fechar ✕</button><div style="clear:both;height:8px"></div>' +
+    (toca ? '<video id="mpv" controls preload="metadata" src="/video?id=' + encodeURIComponent(x.id) + '#t=' + ini + '"></video>' : mapaMini(x, ini, fim)) +
+    '<h3>' + esc(n.kind === 'trecho' ? n.tr.nome : x.t) + '</h3>' +
+    '<p class="mcurso">' + (n.kind === 'trecho' ? 'Trecho de <b>' + esc(mapaTitulo(x)) + '</b> · ' : '') + esc(x.c) + '</p>' +
+    '<div class="mchips">' + (n.kind === 'trecho' ? '<span class="mchip t">⏱ ' + tempo(n.tr.ini) + ' – ' + tempo(n.tr.fim) + '</span>' : '<span class="mchip t">' + Math.round(x.min || 0) + ' min</span>') + tags.map((t) => '<span class="mchip">' + esc(t) + '</span>').join('') + '</div>' +
+    '<div class="macoes"><button class="btn primary" data-mp="ligar">🔗 Ligar a outra bolinha</button>' + (n.kind === 'trecho' && toca ? '<button class="btn" data-mp="repetir">▶ Ver o trecho</button>' : '') +
+      (LOCAL && toca ? '<button class="btn" data-mp="player">Abrir no player</button>' : '') + '<button class="btn" data-mp="trecho">✂ Marcar um trecho</button>' + botaoSemana(x.id, 'btn') + '<button class="btn" data-mp="tirar">Tirar do mapa</button></div>';
+  if (TR) h += '<div class="mcaixa"><h4>Novo trecho desta aula</h4><div class="mtrech">' +
+    (toca ? '<button class="btn" data-mp="tini">Marcar início</button><button class="btn" data-mp="tfim">Marcar fim</button>' : '') +
+    '<label>Início<input id="mtini" class="campo" inputmode="numeric" placeholder="ex.: 1:45" value="' + (TR.ini != null ? tempo(TR.ini) : '') + '"></label><label>Fim<input id="mtfim" class="campo" inputmode="numeric" placeholder="ex.: 2:10" value="' + (TR.fim != null ? tempo(TR.fim) : '') + '"></label>' +
+    '<input id="mtnome" class="campo largo" maxlength="120" placeholder="Nome do trecho (ex.: entrada pela aranha)" value="' + esc(TR.nome || '') + '">' +
+    '<p class="note largo">' + (toca ? 'Toque o vídeo e marque o começo e o fim da variação (ou escreva os minutos).' : 'Escreva o minuto do começo e do fim da variação.') + '</p>' +
+    '<button class="btn primary" data-mp="tsalvar">Salvar trecho</button><button class="btn" data-mp="tcancelar">Cancelar</button></div></div>';
+  h += '<div class="mcaixa"><h4>Minhas conexões (' + minhas.length + ')</h4>' + (minhas.length ? minhas.map((l) => {
+    const m = MAPA_MOT[l.tipo], sai = l.a === n.id, outro = sai ? l.b : l.a;
+    const volta = { seq: 'vem de', base: 'precisa de', def: 'é defendida por', ctr: 'respondida por' }[l.tipo] || m.nome + ' (de)';
+    const frase = m.seta ? (sai ? m.nome + ' → ' : '← ' + volta + ' ') : m.nome + ' · ';
+    return '<div class="mlig"><span class="mamostra' + (m.trac ? ' trac' : '') + '" style="border-color:' + m.cor + '"></span><button class="ir" data-mir="' + esc(outro) + '"><b style="color:' + m.cor + '">' + esc(frase) + '</b>' + esc(mapaRotulo(outro)) + (l.nota ? '<small>“' + esc(l.nota) + '”</small>' : '') + '</button><button class="x" data-mdel="' + esc(l.id) + '" title="Apagar esta conexão" aria-label="Apagar esta conexão">✕</button></div>';
+  }).join('') : '<p class="note" style="margin:0">Nenhuma ainda. Use “🔗 Ligar a outra bolinha”.</p>') + '</div>';
+  if (autos.length) h += '<div class="mcaixa"><h4>Automáticas (' + autos.length + ')</h4>' + autos.map((e) => { const outro = e.a === n.id ? e.b : e.a; return '<div class="mlig"><span class="mamostra trac" style="border-color:var(--muted)"></span><button class="ir" data-mir="' + esc(outro) + '"><b class="note">' + esc(MAPA_AUTO[e.tipo]) + ' · </b>' + esc(mapaRotulo(outro)) + '</button></div>'; }).join('') + '</div>';
+  el.innerHTML = h; el.hidden = false;
+  const v = document.getElementById('mpv');
+  if (v && n.kind === 'trecho') v.addEventListener('timeupdate', () => { if (v.currentTime >= n.tr.fim && !v.paused && !MC.tr) v.pause(); });
+}
+function mapaLerTrecho() {
+  const TR = MC.tr; if (!TR) return;
+  const a = document.getElementById('mtini'), z = document.getElementById('mtfim'), nm = document.getElementById('mtnome');
+  if (a) { const t = parseTempo(a.value); TR.ini = t == null ? null : t; }
+  if (z) { const t = parseTempo(z.value); TR.fim = t == null ? null : t; }
+  if (nm) TR.nome = nm.value;
+}
+
+// ---- criar conexão ----
+function mapaComecarLigar(id) {
+  MC.ligar = id; const av = document.getElementById('maviso');
+  if (av) { av.textContent = 'Agora clique na outra bolinha · Esc cancela'; av.hidden = false; }
+  if (MC.cv) MC.cv.classList.add('ligando'); mapaPedir();
+}
+function mapaCancelarLigar() { MC.ligar = null; const av = document.getElementById('maviso'); if (av) av.hidden = true; if (MC.cv) MC.cv.classList.remove('ligando'); mapaPedir(); }
+function mapaEscolherMotivo(a, b) { mapaCancelarLigar(); MC.modal = { de: a, para: b, tipo: null, nota: '' }; mapaDesenharModal(); }
+function mapaDesenharModal() {
+  const box = document.getElementById('mmodal'), M = MC.modal; if (!box) return;
+  if (!M) { box.innerHTML = ''; return; }
+  const am = (k) => '<span class="mamostra' + (MAPA_MOT[k].trac ? ' trac' : '') + '" style="border-color:' + MAPA_MOT[k].cor + '"></span>';
+  box.innerHTML = '<div class="mmodal" data-mm="fundo"><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mmt"><h3 id="mmt">Por que estão ligadas?</h3><p><b>' + esc(mapaRotulo(M.de)) + '</b> e <b>' + esc(mapaRotulo(M.para)) + '</b></p>' +
+    '<div class="mmotivos">' + Object.keys(MAPA_MOT).map((k) => '<button data-mm="m:' + k + '" aria-pressed="' + (M.tipo === k) + '">' + am(k) + '<span>' + MAPA_MOT[k].nome + '<small>' + MAPA_MOT[k].ex + '</small></span></button>').join('') + '</div>' +
+    '<textarea id="mmnota" class="campo" maxlength="300" placeholder="Nota (opcional; no “Outro”, escreva o motivo). Ex.: se ele defender com a mão no tatame…">' + esc(M.nota) + '</textarea>' +
+    '<div class="mrodape"><span class="dir">' + (M.tipo && MAPA_MOT[M.tipo].seta ? esc(mapaRotulo(M.de).slice(0, 26)) + ' → ' + esc(mapaRotulo(M.para).slice(0, 26)) + ' <button class="btn" data-mm="inv">⇄ Inverter</button>' : '') + '</span><button class="btn" data-mm="cancelar">Cancelar</button><button class="btn primary" data-mm="salvar"' + (M.tipo ? '' : ' disabled') + '>Salvar conexão</button></div></div></div>';
+  const f = box.querySelector(M.tipo ? '[data-mm="salvar"]' : '[data-mm^="m:"]'); if (f) f.focus();
+}
+function mapaCliqueModal(b) {
+  const M = MC.modal, v = b.dataset.mm, nota = document.getElementById('mmnota'); if (nota) M.nota = nota.value;
+  if (v === 'fundo' || v === 'cancelar') { MC.modal = null; return mapaDesenharModal(); }
+  if (v.indexOf('m:') === 0) { M.tipo = v.slice(2); return mapaDesenharModal(); }
+  if (v === 'inv') { const t = M.de; M.de = M.para; M.para = t; return mapaDesenharModal(); }
+  if (v === 'salvar' && M.tipo) {
+    if (M.tipo === 'out' && !M.nota.trim()) return toast('No “Outro”, escreva o motivo na nota.');
+    S.mapa.links.push({ id: 'l' + Date.now().toString(36), a: M.de, b: M.para, tipo: M.tipo, nota: M.nota.trim().slice(0, 300) });
+    const nome = MAPA_MOT[M.tipo].nome; MC.modal = null; mapaDesenharModal();
+    mapaArestas(); mapaGravar(); mapaLegenda(); mapaAquecer(0.3); if (MC.sel) mapaPainel(); toast('Conexão salva: ' + nome);
+  }
+}
+
+// ---- cliques, filtros e busca ----
+function mapaPorNaTela(id) {
+  if (S.mapa.aulas.indexOf(id) < 0) {
+    S.mapa.aulas.push(id); const C = MC.cam;
+    S.mapa.pos['a:' + id] = [Math.round(-C.x + (Math.random() - 0.5) * 80), Math.round(-C.y + (Math.random() - 0.5) * 80)];
+    mapaMontar(); MC.novos = false; mapaGravar(); mapaLegenda(); mapaAquecer(0.4);
+    const vz = MC.el && MC.el.querySelector('.mvazio'); if (vz) vz.remove();
+  }
+  mapaSelecionar('a:' + id); mapaFocar('a:' + id);
+}
+function mapaClique(e) {
+  const t = e.target;
+  const mm = t.closest('[data-mm]'); if (mm) { if (mm.dataset.mm === 'fundo' && t !== mm) return; return mapaCliqueModal(mm); }
+  const add = t.closest('[data-madd]'); if (add) { const r = document.getElementById('mres'), q = document.getElementById('mbq'); r.hidden = true; q.value = ''; return mapaPorNaTela(add.dataset.madd); }
+  if (!t.closest('.mbusca')) { const r = document.getElementById('mres'); if (r) r.hidden = true; }
+  const ir = t.closest('[data-mir]'); if (ir) { mapaSelecionar(ir.dataset.mir); mapaFocar(ir.dataset.mir); return; }
+  const del = t.closest('[data-mdel]');
+  if (del) { S.mapa.links = S.mapa.links.filter((l) => l.id !== del.dataset.mdel); mapaArestas(); mapaGravar(); mapaLegenda(); mapaPainel(); mapaPedir(); return toast('Conexão apagada'); }
+  const b = t.closest('[data-mp]'); if (!b) return;
+  const p = b.dataset.mp, n = MC.nmap.get(MC.sel), v = document.getElementById('mpv');
+  if (p === 'centro') return mapaCentralizar();
+  if (p === 'exemplo') {
+    const M = S.mapa;
+    MAPA_EXEMPLO.aulas.forEach((id) => { if (M.aulas.indexOf(id) < 0) M.aulas.push(id); });
+    MAPA_EXEMPLO.trechos.forEach((tr) => { if (!M.trechos.some((o) => o.id === tr.id)) M.trechos.push(Object.assign({}, tr)); });
+    MAPA_EXEMPLO.links.forEach((l, i) => M.links.push({ id: 'lex' + i + Date.now().toString(36), a: l[0], b: l[1], tipo: l[2], nota: l[3] }));
+    M.mt = Date.now(); salvar(); MC.cam = null; MC.nodes = []; return render();
+  }
+  if (p === 'esvaziar') {
+    if (!confirm('Esvaziar o mapa? Saem todas as aulas, trechos e conexões do mapa (as aulas continuam na biblioteca).')) return;
+    S.mapa = normMapa(null); S.mapa.mt = Date.now(); salvar(); MC.sel = null; MC.cam = null; MC.nodes = []; return render();
+  }
+  if (!n) return;
+  if (p === 'fechar') return mapaSelecionar(null);
+  if (p === 'ligar') return mapaComecarLigar(n.id);
+  if (p === 'repetir' && v) { v.currentTime = n.tr.ini; v.play().catch(() => {}); return; }
+  if (p === 'player') { if (v) v.pause(); return abrirPlayer(n.x0.id, b, v ? Math.floor(v.currentTime) : (n.kind === 'trecho' ? n.tr.ini : null)); }
+  if (p === 'vlc') return chamarLocal('/api/abrir', n.x0.id, n.kind === 'trecho' ? n.tr.ini : null, n.kind === 'trecho' ? n.tr.fim : null);
+  if (p === 'tirar') {
+    const M = S.mapa;
+    if (n.kind === 'aula') { const fora = new Set([n.id].concat(M.trechos.filter((tr) => tr.aula === n.x0.id).map((tr) => 't:' + tr.id))); M.aulas = M.aulas.filter((id) => id !== n.x0.id); M.trechos = M.trechos.filter((tr) => tr.aula !== n.x0.id); M.links = M.links.filter((l) => !fora.has(l.a) && !fora.has(l.b)); }
+    else { M.trechos = M.trechos.filter((tr) => 't:' + tr.id !== n.id); M.links = M.links.filter((l) => l.a !== n.id && l.b !== n.id); }
+    mapaSelecionar(null); mapaMontar(); mapaGravar(); mapaLegenda(); mapaAquecer(0.4); return toast('Saiu do mapa');
+  }
+  if (p === 'trecho') { MC.tr = { ini: null, fim: null, nome: '' }; mapaPainel(); const c = document.getElementById(v ? 'mtnome' : 'mtini'); if (c) c.focus(); return; }
+  if (p === 'tcancelar') { MC.tr = null; return mapaPainel(); }
+  if (p === 'tini' || p === 'tfim') {
+    mapaLerTrecho(); if (!v) return;
+    const t = Math.floor(v.currentTime); if (p === 'tini') MC.tr.ini = t; else MC.tr.fim = t;
+    const campo = document.getElementById(p === 'tini' ? 'mtini' : 'mtfim'); if (campo) campo.value = tempo(t);
+    return toast((p === 'tini' ? 'Início' : 'Fim') + ' marcado em ' + tempo(t));
+  }
+  if (p === 'tsalvar') {
+    mapaLerTrecho(); const TR = MC.tr; TR.nome = String(TR.nome || '').trim();
+    if (TR.ini == null || TR.fim == null || TR.fim <= TR.ini) return toast('Marque o início e depois o fim (o fim tem que vir depois).');
+    if (!TR.nome) { const c = document.getElementById('mtnome'); if (c) c.focus(); return toast('Dê um nome ao trecho.'); }
+    const id = 'u' + Date.now().toString(36), aula = n.x0.id, M = S.mapa;
+    if (M.aulas.indexOf(aula) < 0) M.aulas.push(aula);
+    M.trechos.push({ id, aula, ini: TR.ini, fim: TR.fim, nome: TR.nome.slice(0, 120) });
+    MC.tr = null; mapaMontar(); MC.novos = false; mapaGravar(); mapaLegenda(); mapaAquecer(0.5); mapaSelecionar('t:' + id);
+    return toast('Trecho salvo. Agora ligue ele a outra bolinha.');
+  }
+}
+function mapaMuda(e) {
+  const t = e.target, u = MC.ui;
+  if (t.dataset.mmot) u.mot[t.dataset.mmot] = t.checked;
+  else if (t.dataset.mauto) { u.auto[t.dataset.mauto] = t.checked; mapaAquecer(0.3); }
+  else if (t.id === 'mfpos') u.fPos = t.value;
+  else if (t.id === 'mfmod') u.fMod = t.value;
+  else if (t.id === 'mcorpor') { u.corPor = t.value; mapaLegenda(); }
+  else return;
+  salvarFiltroMapa(); if (MC.sel && !MC.tr) mapaPainel(); mapaPedir();
+}
+function mapaDigita(e) {
+  if (e.target.id !== 'mbq') return;
+  const r = document.getElementById('mres'), q = palavrasBuscaMapa(e.target.value);
+  if (!q.length) { r.hidden = true; return; }
+  const xs = L.filter((x) => { const s = semAcento(x.t + ' ' + x.c + ' ' + (x.prof || '')); return q.every((w) => s.indexOf(w) >= 0); }).slice(0, 12);
+  r.innerHTML = xs.length ? xs.map((x) => '<button data-madd="' + esc(x.id) + '">' + esc(x.t) + (S.mapa.aulas.indexOf(x.id) >= 0 ? ' <b class="ja">· já está no mapa</b>' : '') + '<small>' + esc(x.c) + '</small></button>').join('') : '<p class="note" style="margin:8px">Nenhuma aula com essas palavras.</p>';
+  r.hidden = false;
+}
+function palavrasBuscaMapa(s) { return semAcento(s).split(/\s+/).filter(Boolean); }
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || tab !== 'mapa' || !MC.el) return;
+  if (!document.getElementById('player').hidden || !document.getElementById('modal').hidden) return;
+  if (MC.modal) { MC.modal = null; mapaDesenharModal(); return; }
+  const r = document.getElementById('mres'); if (r && !r.hidden) { r.hidden = true; return; }
+  if (MC.ligar) return mapaCancelarLigar();
+  const p = document.getElementById('mpainel');
+  if (MC.sel && p && !p.contains(document.activeElement)) mapaSelecionar(null);
+});

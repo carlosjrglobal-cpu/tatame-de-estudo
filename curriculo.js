@@ -174,7 +174,8 @@ const CURRICULO_EXTRAS = {
   'mg-raspa': { pos: ['meia-guarda'], tipo: ['raspagem'] },
   'mg-passar': { pos: ['meia-guarda'], tipo: ['passagem'] },
   'mg-finalizar': { pos: ['meia-guarda'], tipo: ['finalizacao'] },
-  'ga-aranha-rasp': { pos: ['aranha'], tipo: ['raspagem'] },
+  // + raspagens da aranha com o adversário em pé (Guarda Aranha - Galdino, 03/12: a etiqueta saiu "em pé", não "aranha")
+  'ga-aranha-rasp': [{ pos: ['aranha'], tipo: ['raspagem'] }, { pos: ['em-pe'], tipo: ['raspagem'], t: /adversario em pe.* - guarda aranha/ }],
   'ga-aranha-fin': { pos: ['aranha'], tipo: ['finalizacao'] },
   'ga-aranha-passar': { pos: ['aranha'], tipo: ['passagem'] },
   'ga-reposicao': { tipo: ['retencao'] },
