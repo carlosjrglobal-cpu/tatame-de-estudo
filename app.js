@@ -166,6 +166,9 @@ function normalizar(o) {
   return e;
 }
 let S = normalizar(lsGet('estado', null));
+// Aulas marcadas (FICAM) ou desmarcadas (SAIU) nesta tela: não somem no clique; só saem quando você trocar de tela ou ligar "Esconder" de novo
+const FICAM = new Set(), SAIU = new Map();
+function limparFicam() { FICAM.clear(); SAIU.clear(); }
 const F = Object.assign({ jogo: 'todos', fase: '', pos: 'guarda-fechada', tipos: [], outras: true, hide: false, novas: false, fav: false, q: '', tec: '', con: '', mod: 'todas', vista: 'lista', lim: 60 }, lsGet('filtro', {}));
 if (!JOGOS[F.jogo]) F.jogo = 'todos';
 if (!FASES[F.fase]) F.fase = '';
@@ -401,7 +404,7 @@ function filtrar(semPosicao, semJogo) {
     if (F.fase && x.fs.length && x.fs.indexOf(F.fase) < 0) return false;
     if (F.tipos.length && !x.tipo.some((t) => F.tipos.indexOf(t) >= 0)) return false;
     if (!F.outras && x.f !== S.myf) return false;
-    if (F.hide && S.prog[x.id]) return false;
+    if (F.hide && S.prog[x.id] && !FICAM.has(x.id)) return false;
     if (F.novas && !nova(x)) return false;
     if (F.fav && !S.fav[x.id]) return false;
     if (F.tec && x.tec.indexOf(F.tec) < 0) return false;
@@ -847,7 +850,7 @@ function vCurso(nome) {
   const mods = new Map();
   c.aulas.forEach((x) => { const k = x.m || ''; if (!mods.has(k)) mods.set(k, []); mods.get(k).push(x); });
   for (const [m, xs] of mods) {
-    const vis = F.hide ? xs.filter((x) => !S.prog[x.id]) : xs;
+    const vis = F.hide ? xs.filter((x) => !S.prog[x.id] || FICAM.has(x.id)) : xs;
     const d = xs.filter((x) => S.prog[x.id]).length;
     h += '<div class="dia"><h3 style="text-transform:none">' + esc(m || 'Aulas fora de módulo') + '</h3><span>' + d + '/' + xs.length + ' vistas · ' + fmtMin(xs.reduce((s, x) => s + (x.min || 0), 0)) + '</span></div>';
     h += vis.length ? '<div class="list">' + vis.map((x) => card(x)).join('') + '</div>' : '<p class="note">Todas as aulas deste módulo já foram vistas.</p>';
@@ -855,7 +858,7 @@ function vCurso(nome) {
   return h;
 }
 function abrirCurso(nome) {
-  CUR = nome; lsSet('curso', CUR);
+  CUR = nome; lsSet('curso', CUR); limparFicam();
   if (location.hash !== '#cursos') location.hash = '#cursos'; else render();
   window.scrollTo(0, 0);
 }
@@ -868,15 +871,17 @@ function rotuloDia(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 function vVistas() {
-  const a = L.filter((x) => S.prog[x.id]).sort((p, q) => (S.prog[q.id] > S.prog[p.id] ? 1 : S.prog[q.id] < S.prog[p.id] ? -1 : 0));
-  const mins = a.reduce((s, x) => s + (x.min || 0), 0), sete = a.filter((x) => diasDesde(S.prog[x.id]) < 7).length;
+  const dt = (x) => S.prog[x.id] || SAIU.get(x.id);
+  const a = L.filter((x) => dt(x)).sort((p, q) => (dt(q) > dt(p) ? 1 : dt(q) < dt(p) ? -1 : 0));
+  const reais = a.filter((x) => S.prog[x.id]);
+  const mins = reais.reduce((s, x) => s + (x.min || 0), 0), sete = reais.filter((x) => diasDesde(S.prog[x.id]) < 7).length;
   let h = abasPainel('vistas') + '<p class="note">Tudo o que você marcou com <b>Assisti</b>, do dia mais recente para o mais antigo. Para desmarcar, toque em <b>✓ Vista</b>.</p>';
   const nf = nFav();
   h += '<div class="decorar"><div><b>★ Favoritas</b><p class="note">' + (nf ? nf + (nf > 1 ? ' aulas favoritas' : ' aula favorita') + '. Veja no Foco, com todos os filtros (posição, fase, tipo...).' : 'Toque em ☆ Favoritar numa aula para guardar aqui. Depois, filtre no Foco.') + '</p></div>' + (nf ? '<button class="btn primary" id="verfav">Ver favoritas</button>' : '') + '</div>';
-  h += '<div class="tiles"><div class="tile"><b>' + a.length + '</b><span>aulas vistas</span></div><div class="tile"><b>' + horas(mins) + '</b><span>tempo estudado</span></div><div class="tile"><b>' + sete + '</b><span>nos últimos 7 dias</span></div></div>';
+  h += '<div class="tiles"><div class="tile"><b>' + reais.length + '</b><span>aulas vistas</span></div><div class="tile"><b>' + horas(mins) + '</b><span>tempo estudado</span></div><div class="tile"><b>' + sete + '</b><span>nos últimos 7 dias</span></div></div>';
   if (!a.length) return h + '<div class="empty">Nenhuma aula marcada ainda. No Foco ou no Plano de estudo, toque em "Assisti" depois de ver uma aula.</div>';
   const dias = new Map();
-  a.forEach((x) => { const d = S.prog[x.id]; if (!dias.has(d)) dias.set(d, []); dias.get(d).push(x); });
+  a.forEach((x) => { const d = dt(x); if (!dias.has(d)) dias.set(d, []); dias.get(d).push(x); });
   let mostradas = 0;
   for (const [d, xs] of dias) {
     if (mostradas >= limVistas) break;
@@ -2347,7 +2352,7 @@ function irPara(t) {
   document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' || tab === 'testado' ? 'treinos' : tab === 'dicas' || tab === 'importantes' || tab === 'cronograma' || tab === 'planos' || tab === 'plano' || tab === 'coletaneas' || tab === 'coletanea' ? 'semana' : tab === 'vistas' ? 'painel' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   render();
 }
-window.addEventListener('hashchange', () => { irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { limparFicam(); irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
 
 // Menu lateral nas telas menores: ☰ abre; fecha ao escolher uma tela, tocar fora ou apertar Esc
 function menuLateral(abrir) {
@@ -2390,8 +2395,8 @@ function nFav() { return Object.keys(S.fav).filter((id) => BYID.has(id)).length;
 function botaoFav(id) { const on = !!S.fav[id]; return '<button class="favb" data-a="fav" aria-pressed="' + on + '" title="' + (on ? 'Tirar das favoritas' : 'Marcar como favorita') + '">' + (on ? '★ Favorita' : '☆ Favoritar') + '</button>'; }
 function alternarFav(id) { if (!id) return; if (S.fav[id]) delete S.fav[id]; else S.fav[id] = hoje(); salvar(); toast(S.fav[id] ? '★ Favorita' : 'Saiu das favoritas'); }
 function marcarVista(id) {
-  if (S.prog[id]) { delete S.prog[id]; return salvar(); }
-  S.prog[id] = hoje();
+  if (S.prog[id]) { SAIU.set(id, S.prog[id]); FICAM.delete(id); delete S.prog[id]; return salvar(); }
+  S.prog[id] = hoje(); FICAM.add(id); SAIU.delete(id);
   // Currículo: item que ainda não tem situação e tem esta aula passa para "Aprendendo" ("Sei fazer" é sempre à mão)
   const novos = itensDoCurriculoDaAula(id).filter((it) => !S.curr[it.id]);
   novos.forEach((it) => { S.curr[it.id] = 'a'; });
@@ -2859,7 +2864,7 @@ document.getElementById('main').addEventListener('click', (e) => {
   }
   const cb = t.closest('[data-curso]');
   if (cb) return abrirCurso(cb.dataset.curso);
-  if (t.id === 'curvoltar') { CUR = null; lsSet('curso', null); render(); return window.scrollTo(0, 0); }
+  if (t.id === 'curvoltar') { limparFicam(); CUR = null; lsSet('curso', null); render(); return window.scrollTo(0, 0); }
   const co = t.closest('[data-cord]');
   if (co) { ordemCursos = co.dataset.cord; lsSet('ordemCursos', ordemCursos); return render(); }
   if (t.id === 'curadd') {
@@ -2982,7 +2987,7 @@ document.getElementById('main').addEventListener('change', (e) => {
   if (id === 'dk') { FD.k = e.target.value; return render(); }
   if (id === 'curfx' && CUR) { S.cf[CUR] = e.target.value; salvar(); rebuild(); render(); return toast('Faixa do curso alterada'); }
   if (id === 'fout') F.outras = e.target.checked;
-  else if (id === 'fhide') F.hide = e.target.checked;
+  else if (id === 'fhide') { F.hide = e.target.checked; limparFicam(); }
   else if (id === 'fnov') F.novas = e.target.checked;
   else if (id === 'ffav') F.fav = e.target.checked;
   else if (id === 'ftec') F.tec = e.target.value;
@@ -4214,7 +4219,7 @@ function notaProblema(x, r) {
 }
 function colunasFeedback(texto) {
   const sg = sugestoesFeedback(texto), probs = problemasFeedback(texto);
-  const xs = FB.semVistas ? sg.todas.filter((x) => !S.prog[x.id]) : sg.todas;
+  const xs = FB.semVistas ? sg.todas.filter((x) => !S.prog[x.id] || FICAM.has(x.id)) : sg.todas;
   const modo = probs.length > 1 && FB.modo !== 'etapa' ? 'problema' : 'etapa';
   let cols;
   if (modo === 'problema') {
@@ -4410,7 +4415,7 @@ document.getElementById('main').addEventListener('click', (e) => {
   }
   const md = t.closest('[data-fbmodo]');
   if (md) { FB.modo = md.dataset.fbmodo; lsSet('fbModo', FB.modo); return render(); }
-  if (t.closest('[data-fbvistas]')) { FB.semVistas = !FB.semVistas; lsSet('fbSemVistas', FB.semVistas); return render(); }
+  if (t.closest('[data-fbvistas]')) { limparFicam(); FB.semVistas = !FB.semVistas; lsSet('fbSemVistas', FB.semVistas); return render(); }
   const cl = t.closest('[data-fbcol]');
   if (cl) {
     const [i, marcar] = cl.dataset.fbcol.split('|'), c = FB.cols[+i]; if (!c) return;
