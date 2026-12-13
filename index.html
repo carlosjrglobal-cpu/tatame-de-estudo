@@ -227,6 +227,17 @@ h2.h:first-child{margin-top:4px}
 .curso{display:grid;grid-template-columns:112px minmax(0,1fr);gap:4px 12px;align-items:center;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
 .curso:hover{border-color:var(--muted)}
 .cwrap{position:relative;min-width:0}
+/* 📌 fixar curso no topo (13/12) */
+.cfix{position:absolute;top:6px;right:6px;width:32px;height:32px;border-radius:999px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-size:14px;line-height:1;display:flex;align-items:center;justify-content:center;opacity:.45;filter:grayscale(1)}
+.cwrap:hover .cfix,.cfix:focus-visible{opacity:1}
+.cfix[aria-pressed="true"]{opacity:1;filter:none;border-color:var(--accent);background:var(--mine)}
+.cfixh{font-family:var(--display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;margin:14px 0 8px}
+.cfixh .note{font-family:var(--body);text-transform:none;letter-spacing:0;font-size:13px}
+.cursos.fixados .curso{border-color:var(--mine-line);background:var(--mine)}
+.cmove{position:absolute;right:10px;top:42px;display:flex;flex-direction:column;gap:2px}
+.cmove button{width:26px;height:24px;font-size:12px;padding:0;border-radius:999px;border:1px solid var(--line);background:var(--surface);cursor:pointer;color:var(--muted)}
+.cmove button:hover{color:var(--ink);border-color:var(--ink)}
+.curso b.cursonome{padding-right:30px}
 .capaup{position:absolute;left:16px;top:16px;width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .capaup:hover{background:rgba(0,0,0,.82)}
 .capaup:focus-within{outline:2px solid var(--accent);outline-offset:2px}

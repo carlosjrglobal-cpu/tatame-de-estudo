@@ -78,7 +78,7 @@ const LS = 'tatame2.';
 function lsGet(k, d) { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) { /* navegador sem armazenamento */ } }
 
-function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], crg: {}, pres: {}, planos: [], colet: [], mapas: [], mapaGeral: normMapa(null), t: 0 }; }
+function estadoVazio() { return { prog: {}, queue: [], ov: {}, cf: {}, myf: 'branca', dicas: [], dseed: false, imp: [], custom: { pos: {}, tec: {}, con: {}, tipo: {} }, curr: {}, fav: {}, capas: {}, cron: cronPadrao(), ttcats: [], crg: {}, pres: {}, planos: [], colet: [], mapas: [], mapaGeral: normMapa(null), fixos: [], t: 0 }; }
 function normCustom(c) {
   const r = { pos: {}, tec: {}, con: {}, tipo: {} };
   if (c && typeof c === 'object') ['pos', 'tec', 'con', 'tipo'].forEach((g) => {
@@ -160,7 +160,8 @@ function normalizar(o) {
   e.planos = normPlanos(o.planos, e.custom);
   e.colet = normColet(o.colet, e.custom);
   e.mapas = normMapas(o.mapas, o.mapa);
-  e.mapaGeral = normMapa(o.mapaGeral); // o que ele pôs direto no Mapa geral + as posições das bolinhas nele // 13/12: vários mapas com nome (antes era um só, S.mapa)
+  e.mapaGeral = normMapa(o.mapaGeral);
+  if (Array.isArray(o.fixos)) e.fixos = [...new Set(o.fixos.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.slice(0, 200)))].slice(0, 100); // cursos fixados no topo (13/12) // o que ele pôs direto no Mapa geral + as posições das bolinhas nele // 13/12: vários mapas com nome (antes era um só, S.mapa)
   e.t = +o.t || 0;
   return e;
 }
@@ -176,7 +177,7 @@ F.tipos = tiposAtuais(Array.isArray(F.tipos) ? F.tipos : []);
 // ---------------- Sincronização com a conta (db) ----------------
 const Sync = { estado: LOCAL ? 'local-pc' : 'navegador', ref: null, enviando: false, sujo: false, timer: null };
 function setSync(e) { Sync.estado = e; if (tab === 'dados') render(); }
-function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length || Object.keys(e.crg).length || Object.keys(e.pres).length || (e.planos || []).length || (e.colet || []).length || (e.mapas || []).length || (e.mapaGeral && e.mapaGeral.aulas.length); }
+function temDados(e) { return Object.keys(e.prog).length || e.queue.length || Object.keys(e.ov).length || Object.keys(e.cf).length || e.dicas.length || Object.keys(e.curr).length || e.cron.lista.length || e.cron.hist.length || Object.keys(e.fav).length || Object.keys(e.capas).length || Object.keys(e.crg).length || Object.keys(e.pres).length || (e.planos || []).length || (e.colet || []).length || (e.mapas || []).length || (e.mapaGeral && e.mapaGeral.aulas.length) || (e.fixos || []).length; }
 async function iniciarSync() {
   if (LOCAL || !window.claude || typeof window.claude.use !== 'function') return;
   try {
@@ -278,6 +279,7 @@ function juntarEstados(fora, meu) {
   r.colet = meu.colet.map((p) => { const f = coFora.get(p.id); return f && (f.mt || 0) > (p.mt || 0) ? f : p; }).concat(fora.colet.filter((p) => !coMeus.has(p.id)));
   r.imp = [...new Set(meu.imp.concat(fora.imp))];
   const mpFora = new Map(fora.mapas.map((m) => [m.id, m])), mpMeus = new Set(meu.mapas.map((m) => m.id));
+  r.fixos = [...new Set(meu.fixos.concat(fora.fixos))];
   r.mapaGeral = (fora.mapaGeral.mt || 0) > (meu.mapaGeral.mt || 0) ? fora.mapaGeral : meu.mapaGeral;
   r.mapas = meu.mapas.map((m) => { const f = mpFora.get(m.id); return f && (f.mt || 0) > (m.mt || 0) ? f : m; }).concat(fora.mapas.filter((m) => !mpMeus.has(m.id)));
   r.custom = {}; ['pos', 'tec', 'con', 'tipo'].forEach((g) => { r.custom[g] = Object.assign({}, fora.custom[g], meu.custom[g]); });
@@ -796,14 +798,26 @@ function listaCursos() {
   else if (ordemCursos === 'vistas') cs.sort((a, b) => (b.d / b.aulas.length - a.d / a.aulas.length) || (b.d - a.d) || NATURAL.compare(a.nome, b.nome));
   else cs.sort((a, b) => (FRANK[a.f] - FRANK[b.f]) || NATURAL.compare(a.nome, b.nome));
   if (!cs.length) return '<div class="empty">Nenhum curso com esse nome.</div>';
-  return '<div class="cursos">' + cs.map((c) => {
+  // 13/12 (pedido do Carlos): cursos fixados ficam no topo, na ordem em que ele fixou
+  const fixos = S.fixos.map((n) => cs.find((c) => c.nome === n)).filter(Boolean), resto = cs.filter((c) => S.fixos.indexOf(c.nome) < 0);
+  if (!fixos.length) return cartoesCursos(cs);
+  return '<h3 class="cfixh">📌 Fixados <span class="note">(' + fixos.length + ')</span></h3>' + cartoesCursos(fixos, true) +
+    (resto.length ? '<h3 class="cfixh">Todos os cursos</h3>' + cartoesCursos(resto) : '');
+}
+function botaoFixar(nome, cls) {
+  const on = S.fixos.indexOf(nome) >= 0;
+  return '<button type="button" class="' + (cls || 'cfix') + '" data-fixar="' + esc(nome) + '" aria-pressed="' + on + '" title="' + (on ? 'Tirar do topo' : 'Fixar no topo') + '" aria-label="' + (on ? 'Tirar do topo: ' : 'Fixar no topo: ') + esc(nome) + '">' + (cls ? (on ? '📌 Fixado no topo' : '📌 Fixar no topo') : '📌') + '</button>';
+}
+function cartoesCursos(cs, fixados) {
+  return '<div class="cursos' + (fixados ? ' fixados' : '') + '">' + cs.map((c, i) => {
     const mod = c.mods.n === c.aulas.length ? 'NO GI' : c.mods.k > c.aulas.length / 2 ? 'Kimono' : '';
     const capa = capaDe(c.nome);
     return '<div class="cwrap"><button class="curso" data-curso="' + esc(c.nome) + '">' +
       (capa ? '<span class="capa"><img src="' + esc(capa) + '" alt="" loading="lazy" decoding="async"></span>' : '<span class="thumb">' + fundoMini(c.aulas[0]) + '</span>') +
-      '<span><b>' + esc(c.nome) + '</b><span class="meta">' + belt(c.f) + '<span>' + c.aulas.length + ' aulas · ' + horas(c.min) + '</span>' +
+      '<span><b class="cursonome">' + esc(c.nome) + '</b><span class="meta">' + belt(c.f) + '<span>' + c.aulas.length + ' aulas · ' + horas(c.min) + '</span>' +
       (mod ? '<span class="tag mod ' + (mod === 'NO GI' ? 'n' : 'k') + '">' + mod + '</span>' : '') + (c.novas ? '<span class="tag nova">' + (c.novas === c.aulas.length ? 'Novo' : c.novas + ' novas') + '</span>' : '') + '</span></span>' +
-      '<span class="pg">' + barraProgresso(c.d, c.aulas.length) + '</span></button></div>';
+      '<span class="pg">' + barraProgresso(c.d, c.aulas.length) + '</span></button>' + botaoFixar(c.nome) +
+      (fixados && cs.length > 1 ? '<span class="cmove">' + (i > 0 ? '<button type="button" data-fixmov="' + esc(c.nome) + '|-1" title="Subir" aria-label="Subir ' + esc(c.nome) + '">↑</button>' : '') + (i < cs.length - 1 ? '<button type="button" data-fixmov="' + esc(c.nome) + '|1" title="Descer" aria-label="Descer ' + esc(c.nome) + '">↓</button>' : '') + '</span>' : '') + '</div>';
   }).join('') + '</div>';
 }
 function vCursos() {
@@ -823,7 +837,7 @@ function vCurso(nome) {
   let h = '<p style="margin:2px 0"><button class="btn quiet" id="curvoltar">← Todos os cursos</button></p>';
   const capa = capaDe(nome);
   h += '<div class="cab">' + (capa ? (podeCapa() ? '<label class="capa-lbl" title="Trocar a capa"><img class="capa-g" src="' + esc(capa) + '" alt="Capa do curso (toque para trocar)"><span class="capaup" aria-hidden="true">📷</span><input type="file" data-capacurso="' + esc(nome) + '" accept="image/jpeg,image/png,image/webp" hidden></label>' : '<img class="capa-g" src="' + esc(capa) + '" alt="Capa do curso">') : '') + '<h2>' + esc(nome) + '</h2>' + (c.p ? '<div class="note">' + esc(c.p) + '</div>' : '') +
-    '<div class="pg">' + barraProgresso(c.d, c.aulas.length) + '</div>' + botoesCapa(nome) +
+    '<div class="pg">' + barraProgresso(c.d, c.aulas.length) + '</div>' + botoesCapa(nome) + '<p style="margin:8px 0 0">' + botaoFixar(nome, 'btn') + '</p>' +
     '<div class="row" style="gap:8px 12px"><span class="note">' + c.aulas.length + ' aulas · ' + horas(c.min) + ' de vídeo</span>' +
     '<label class="opt">Faixa do curso <select id="curfx">' + Object.keys(FAIXAS).map((f) => '<option value="' + f + '"' + (c.f === f ? ' selected' : '') + '>' + FAIXAS[f] + '</option>').join('') + '</select></label></div>' +
     '<div class="row" style="margin-top:10px;gap:8px">' + (naoVistas ? '<button class="btn primary" id="curadd">Adicionar ao plano as ' + naoVistas + ' não vistas</button>' : '<span class="note">Todas as aulas já estão vistas ou no plano.</span>') +
@@ -2297,7 +2311,7 @@ function render() {
   const voltaK = rolagemKanban();
   m.innerHTML = tab === 'foco' ? vFoco() : tab === 'cursos' ? vCursos() : tab === 'semana' ? vSemana() : tab === 'planos' ? vPlanos() : tab === 'plano' ? vPlano() : tab === 'coletaneas' ? vColetaneas() : tab === 'coletanea' ? vColetanea() : tab === 'cronograma' ? vCronograma() : tab === 'vistas' ? vVistas() : tab === 'dicas' ? vDicas() : tab === 'treinos' ? vTreinos() : tab === 'crono' ? vCrono() : tab === 'testado' ? vTestado() : tab === 'importantes' ? vImportantes() : tab === 'biblioteca' ? vBusca() + vBiblioteca() : tab === 'curriculo' ? vCurriculo() : tab === 'painel' ? vPainel() : tab === 'conta' ? vConta() : tab === 'mapa' ? vMapa() : vDados();
   if (tab === 'mapa') ligarMapa(); else if (MC.el || document.body.classList.contains('commapa')) sairDoMapa();
-  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, crg: S.crg, pres: S.pres, planos: S.planos, colet: S.colet, mapas: S.mapas, mapaGeral: S.mapaGeral, t: S.t });
+  if (tab === 'dados') document.getElementById('exp').value = JSON.stringify({ v: 2, app: 'tatame', prog: S.prog, queue: S.queue, ov: S.ov, cf: S.cf, myf: S.myf, dicas: S.dicas, dseed: S.dseed, imp: S.imp, custom: S.custom, curr: S.curr, fav: S.fav, capas: S.capas, cron: S.cron, ttcats: S.ttcats, crg: S.crg, pres: S.pres, planos: S.planos, colet: S.colet, mapas: S.mapas, mapaGeral: S.mapaGeral, fixos: S.fixos, t: S.t });
   document.getElementById('nq').textContent = S.queue.length ? S.queue.length : '';
   const semTreino = !S.dicas.some((d) => d.orig === 'treino' && d.data >= segundaDe(hoje()));
   document.getElementById('nt').textContent = semTreino ? '•' : '';
@@ -2824,6 +2838,19 @@ document.getElementById('main').addEventListener('click', (e) => {
   // Cursos
   const ac = t.closest('[data-abrecurso]');
   if (ac) { e.preventDefault(); return abrirCurso(ac.dataset.abrecurso); }
+  const fx = t.closest('[data-fixar]');
+  if (fx) {
+    const nome = fx.dataset.fixar, i = S.fixos.indexOf(nome);
+    if (i >= 0) S.fixos.splice(i, 1); else S.fixos.push(nome);
+    salvar(); render(); return toast(i >= 0 ? 'Saiu do topo' : 'Fixado no topo dos cursos');
+  }
+  const fm = t.closest('[data-fixmov]');
+  if (fm) {
+    const p = fm.dataset.fixmov.lastIndexOf('|'), nome = fm.dataset.fixmov.slice(0, p), d = +fm.dataset.fixmov.slice(p + 1);
+    const vis = S.fixos.filter((n) => L.some((x) => x.c === n)), i = vis.indexOf(nome), j = i + d; if (i < 0 || j < 0 || j >= vis.length) return;
+    const outro = vis[j], a = S.fixos.indexOf(nome), b = S.fixos.indexOf(outro); S.fixos[a] = outro; S.fixos[b] = nome;
+    salvar(); return render();
+  }
   const cb = t.closest('[data-curso]');
   if (cb) return abrirCurso(cb.dataset.curso);
   if (t.id === 'curvoltar') { CUR = null; lsSet('curso', null); render(); return window.scrollTo(0, 0); }
