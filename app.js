@@ -1426,13 +1426,53 @@ function linksYoutube(d) {
 }
 function linkAula(d) { return d.refs.length ? '<ul class="refs">' + d.refs.map((r, i) => linkRef(r, i, d)).join('') + '</ul>' : ''; }
 function semAcento(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+// Busca da Nova dica (13/12): puxa um trecho já salvo (coletâneas, dicas, 📌 importantes) ou liga uma aula
+const BESC = [['tudo', 'Tudo'], ['colet', '📚 Coletâneas'], ['imp', '📌 Importantes'], ['dicas', 'Dicas'], ['aulas', 'Aulas']];
 function resultadosAula() {
-  const q = semAcento(DI.busca).trim(), ps = palavrasBusca(DI.busca);
-  if (q.length < 2) return '<p class="note">Digite pelo menos 2 letras do título, do curso ou do professor. Sem "de" e "até", a aula inteira fica ligada.</p>';
-  const r = L.filter((x) => achaTodas(textoDaAula(x), ps));
-  if (!r.length) return '<p class="note">Nenhuma aula com esse nome.</p>';
-  return '<ul class="rres">' + r.slice(0, 8).map((x) => '<li><button class="btn" data-radd="' + esc(x.id) + '">Ligar</button><span><b>' + esc(x.t) + '</b> <span class="note">· ' + esc(x.c) + (dur(x) ? ' · ' + dur(x) : '') + '</span></span></li>').join('') + '</ul>' +
-    (r.length > 8 ? '<p class="note">Mais ' + (r.length - 8) + ' aulas. Digite mais palavras para achar.</p>' : '');
+  const onde = DI.bq || 'tudo', q = semAcento(DI.busca).trim(), ps = palavrasBusca(DI.busca);
+  let h = '<div class="chips bqesc" role="group" aria-label="Onde buscar">' + BESC.map(([k, t]) => '<button type="button" class="chip" data-bq="' + k + '" aria-pressed="' + (onde === k) + '">' + t + '</button>').join('') + '</div>';
+  let col = null;
+  if (onde === 'colet') {
+    if (!S.colet.length) return h + '<p class="note">Você ainda não tem coletâneas. Crie uma em "📚 Salvar nas coletâneas", mais abaixo.</p>';
+    col = S.colet.find((c) => c.id === DI.bcol) || null;
+    h += '<div class="chips" aria-label="Coletâneas">' + S.colet.map((c) => '<button type="button" class="chip" data-bqcol="' + esc(c.id) + '" aria-pressed="' + (!!col && col.id === c.id) + '">' + esc(c.nome) + ' <small>' + c.itens.length + '</small></button>').join('') + '</div>';
+    if (!col) return h + '<p class="note">Escolha uma coletânea para ver os trechos dela.</p>';
+  }
+  if (onde === 'tudo' && q.length < 2) return h + '<p class="note">Digite pelo menos 2 letras: nome do trecho, texto da dica, aula, curso ou professor. Ou escolha onde buscar acima.</p>';
+  if (onde === 'aulas' && q.length < 2) return h + '<p class="note">Digite pelo menos 2 letras do título, do curso ou do professor. Sem "de" e "até", a aula inteira fica ligada.</p>';
+  let out = '';
+  if (onde !== 'aulas') {
+    const ds = S.dicas.filter((d) => d.id !== DI.id && (onde !== 'imp' || d.imp) && (!col || col.itens.indexOf(d.id) >= 0));
+    const ja = new Set(DI.refs.map((o) => { const a = refAtual(o); return a.aula + '|' + a.ts + '|' + a.fim; }));
+    const itens = [];
+    ds.forEach((d) => {
+      const cs = emColetaneas(d.id).map((c) => c.nome), base = textoDaDica(d) + ' ' + textoBusca(cs.join(' '));
+      const marca = (d.imp ? '📌 ' : '') + (cs.length ? '📚 ' + cs.join(', ') + ' · ' : '') + 'dica: ' + curto(d);
+      const perto = d.pos.some((p) => DI.pos.indexOf(p) >= 0) ? 1 : 0;
+      if (!d.refs.length) {
+        if (DI.liga.some((l) => l.id === d.id)) return;
+        if (!ps.length || achaTodas(base, ps)) itens.push({ tr: 0, perto, html: '<li><button type="button" class="btn" data-rliga="' + esc(d.id) + '" title="Ligar esta dica em Daqui vai para">→ Conectar</button><span><b>' + esc(curto(d)) + '</b> <span class="note">· ' + esc((d.imp ? '📌 ' : '') + (cs.length ? '📚 ' + cs.join(', ') + ' · ' : '') + 'dica sem trecho de aula') + '</span></span></li>' });
+        return;
+      }
+      d.refs.forEach((o, i) => {
+        const v = BYID.get(o.aula); if (!v) return;
+        if (ps.length && !achaTodas(base + ' ' + textoDaAula(v), ps)) return;
+        const rot = trechoRot(o) || 'Aula inteira', tem = ja.has(o.aula + '|' + o.ts + '|' + o.fim);
+        itens.push({ tr: 1, perto, html: '<li>' + (tem ? '<span class="btn" aria-disabled="true">✓ Já está</span>' : '<button type="button" class="btn" data-rpuxa="' + esc(d.id) + '|' + i + '">+ Puxar</button>') +
+          '<span><b>' + rot + '</b> · ' + esc(v.t) + ' <span class="note">· ' + esc(marca) + '</span></span></li>' });
+      });
+    });
+    itens.sort((a, b) => (b.tr - a.tr) || (b.perto - a.perto));
+    if (itens.length) out += (onde === 'tudo' ? '<div class="label" style="margin-top:6px">Trechos das suas dicas</div>' : '') + '<ul class="rres">' + itens.slice(0, 12).map((o) => o.html).join('') + '</ul>' +
+      (itens.length > 12 ? '<p class="note">Mais ' + (itens.length - 12) + '. Digite mais palavras para achar.</p>' : '');
+    else if (onde !== 'tudo') out += '<p class="note">' + (ps.length ? 'Nenhum trecho com essas palavras aqui.' : onde === 'imp' ? 'Nenhuma dica marcada como 📌 Trecho importante.' : onde === 'colet' ? 'Esta coletânea ainda não tem dicas.' : 'Nenhuma dica ainda.') + '</p>';
+  }
+  if (onde === 'tudo' || onde === 'aulas') {
+    const rA = L.filter((x) => achaTodas(textoDaAula(x), ps));
+    if (rA.length) out += (onde === 'tudo' ? '<div class="label" style="margin-top:6px">Aulas</div>' : '') + '<ul class="rres">' + rA.slice(0, 8).map((x) => '<li><button type="button" class="btn" data-radd="' + esc(x.id) + '">Ligar</button><span><b>' + esc(x.t) + '</b> <span class="note">· ' + esc(x.c) + (dur(x) ? ' · ' + dur(x) : '') + '</span></span></li>').join('') + '</ul>' +
+      (rA.length > 8 ? '<p class="note">Mais ' + (rA.length - 8) + ' aulas. Digite mais palavras para achar.</p>' : '');
+  }
+  return h + (out || '<p class="note">Nada encontrado com essas palavras.</p>');
 }
 function imagens(d, grande) {
   if (!d.img.length) return '';
@@ -1815,6 +1855,7 @@ function desenharDica() {
     '<div class="label"><label for="dsit">Situação (quando?)</label></div><input class="campo" id="dsit" maxlength="300" placeholder="Ex.: Dentro da guarda fechada, eu por cima" value="' + esc(DI.sit) + '">' +
     '<div class="label"><label for="dfaca">' + (DI.k === 'dica' ? 'O que fazer' : ehDrill(DI.k) ? 'Como é o drill' : 'Como é a técnica') + '</label></div><textarea class="campo" id="dfaca" maxlength="2000" rows="' + Math.min(14, Math.max(2, String(DI.faca || '').split('\n').length + 1)) + '" placeholder="Ex.: Cabeça e coluna eretas, quadril para a frente">' + esc(DI.faca) + '</textarea>' +
     '<div class="label"><label for="dpq">Por quê (opcional)</label></div><input class="campo" id="dpq" maxlength="300" placeholder="Ex.: Com a postura quebrada ele controla e ataca" value="' + esc(DI.pq) + '">' +
+    '<button type="button" class="btn quiet irbusca" data-irbusca="1">🔎 Puxar trecho de coletânea, dica, 📌 importante ou aula</button>' +
     // links do YouTube (pedido do Carlos, 02/12): logo abaixo do texto, em destaque; colar o link já adiciona
     '<div class="ytbox"><div class="label" style="margin-top:0">▶ Links do YouTube <small>' + (DI.yt.length ? DI.yt.length + ' de ' + YTMAX : 'até ' + YTMAX) + '</small></div>' +
     (DI.yt.length ? '<ul class="refed yted">' + DI.yt.map((y, i) => '<li><div class="rt ref"><a class="ytmini" href="' + esc(urlYoutube(y)) + '" target="_blank" rel="noopener" title="Abrir no YouTube"><img src="https://i.ytimg.com/vi/' + esc(y.v) + '/mqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span></a>' +
@@ -1833,7 +1874,7 @@ function desenharDica() {
         '<label class="opt">até <input class="campo tm" data-rfim="' + i + '" inputmode="numeric" placeholder="4:20" value="' + tv('fim', 'fimTxt') + '"></label>' +
         '<button class="btn quiet" data-rrm="' + i + '">Tirar</button>' + (DI.refs.length < 10 ? '<button class="btn quiet" data-rmais="' + i + '" title="Mais uma variação desta mesma aula, nesta dica">+ Outro trecho desta aula</button>' : '') + (DI_PL && PL && r.aula === PL.id && (DI.ra === i || (DI.ra == null && !DI.novoTr && DI.refs.map((o) => o.aula).lastIndexOf(PL.id) === i)) ? '<span class="note">◀ marcando pelo vídeo</span>' : '') + '</div></li>';
     }).join('') + '</ul>' : '') +
-    '<input type="search" class="campo" id="rq" placeholder="Buscar aula para ligar (título, curso ou professor)" value="' + esc(DI.busca) + '" autocomplete="off" aria-label="Buscar aula para ligar">' +
+    '<input type="search" class="campo" id="rq" placeholder="🔎 Buscar trecho: coletâneas, dicas, 📌 importantes ou aulas" value="' + esc(DI.busca) + '" autocomplete="off" aria-label="Buscar trecho ou aula para ligar">' +
     '<div id="rres">' + resultadosAula() + '</div>' +
     '<label class="opt" style="margin-top:12px;display:flex"><input type="checkbox" id="dsei"' + (DI.sei ? ' checked' : '') + '> ✓ Já sei fazer</label>' +
     '<label class="opt" style="margin-top:6px;display:flex"><input type="checkbox" id="dimp"' + (DI.imp ? ' checked' : '') + '> 📌 Trecho importante</label>' +
@@ -1929,6 +1970,21 @@ function cliqueDica(e) {
   if (sf) { lerCamposDica(); DI.fase = sf.dataset.dfase; return redesenharDica(); }
   const rm = t.closest('[data-irm]');
   if (rm) { lerCamposDica(); const id = DI.img.splice(+rm.dataset.irm, 1)[0]; const n = DI.novas.indexOf(id); if (n >= 0) { DI.novas.splice(n, 1); apagarAssets([id]); } else DI.remover.push(id); return redesenharDica(); }
+  const bq = t.closest('[data-bq]');
+  if (bq) { lerCamposDica(); DI.bq = bq.dataset.bq; document.getElementById('rres').innerHTML = resultadosAula(); return; }
+  const bqc = t.closest('[data-bqcol]');
+  if (bqc) { lerCamposDica(); DI.bcol = DI.bcol === bqc.dataset.bqcol ? '' : bqc.dataset.bqcol; document.getElementById('rres').innerHTML = resultadosAula(); return; }
+  if (t.closest('[data-irbusca]')) { const q = document.getElementById('rq'); if (q) { q.scrollIntoView({ block: 'center', behavior: 'smooth' }); q.focus({ preventScroll: true }); } return; }
+  const rp = t.closest('[data-rpuxa]');
+  if (rp) {
+    lerCamposDica();
+    if (DI.refs.length >= 10) { document.getElementById('dmsg').textContent = 'No máximo 10 trechos por dica.'; return; }
+    const [did, k] = rp.dataset.rpuxa.split('|'), d = dicaPorId(did), o = d && d.refs[+k]; if (!o) return;
+    DI.refs.push({ aula: o.aula, ts: o.ts != null ? o.ts : null, fim: o.fim != null ? o.fim : null, nome: o.nome || '' });
+    toast('Trecho puxado' + (o.nome ? ': ' + o.nome : '')); return redesenharDica();
+  }
+  const rl = t.closest('[data-rliga]');
+  if (rl) { lerCamposDica(); if (!DI.liga.some((l) => l.id === rl.dataset.rliga)) DI.liga.push({ id: rl.dataset.rliga, se: '' }); toast('Dica conectada em "Daqui vai para"'); return redesenharDica(); }
   const ra = t.closest('[data-radd]');
   if (ra) { lerCamposDica(); if (DI.refs.length >= 10) { document.getElementById('dmsg').textContent = 'No máximo 10 vídeos por dica.'; return; } const x = BYID.get(ra.dataset.radd); DI.refs.push({ aula: ra.dataset.radd, ts: x && x.ini != null ? x.ini : null, fim: null }); DI.busca = ''; return redesenharDica(); }
   const rmt = t.closest('[data-rmais]');
@@ -2056,7 +2112,7 @@ document.getElementById('sheet').addEventListener('input', (e) => {
 document.getElementById('sheet').addEventListener('keydown', (e) => {
   if (DI && e.target.id === 'ytin' && e.key === 'Enter') { e.preventDefault(); return adicionarYoutube(); }
   if (DI && e.target.id && e.target.id.indexOf('nv-') === 0 && e.key === 'Enter') { e.preventDefault(); return adicionarOpcao(e.target.id.slice(3)); }
-  if (DI && e.target.id === 'rq' && e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('#rres [data-radd]'); if (b) b.click(); }
+  if (DI && e.target.id === 'rq' && e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('#rres [data-rpuxa], #rres [data-radd]'); if (b) b.click(); }
 });
 document.getElementById('sheet').addEventListener('change', (e) => {
   if (DI && e.target.id === 'dimg' && ASSETS && e.target.files.length) enviarImagens(Array.from(e.target.files));
