@@ -1442,6 +1442,7 @@ function resultadosAula() {
   if (onde === 'aulas' && q.length < 2) return h + '<p class="note">Digite pelo menos 2 letras do título, do curso ou do professor. Sem "de" e "até", a aula inteira fica ligada.</p>';
   let out = '';
   if (onde !== 'aulas') {
+    const montar = (ps) => {
     const ds = S.dicas.filter((d) => d.id !== DI.id && (onde !== 'imp' || d.imp) && (!col || col.itens.indexOf(d.id) >= 0));
     const ja = new Set(DI.refs.map((o) => { const a = refAtual(o); return a.aula + '|' + a.ts + '|' + a.fim; }));
     const itens = [];
@@ -1449,8 +1450,15 @@ function resultadosAula() {
       const cs = emColetaneas(d.id).map((c) => c.nome), base = textoDaDica(d) + ' ' + textoBusca(cs.join(' '));
       const marca = (d.imp ? '📌 ' : '') + (cs.length ? '📚 ' + cs.join(', ') + ' · ' : '') + 'dica: ' + curto(d);
       const perto = d.pos.some((p) => DI.pos.indexOf(p) >= 0) ? 1 : 0;
+      const okTxt = !ps.length || achaTodas(base, ps);
+      d.yt.forEach((y, i) => {
+        if (!okTxt) return;
+        const tem = DI.yt.some((o) => o.v === y.v && (o.t || 0) === (y.t || 0));
+        itens.push({ tr: 1, perto, html: '<li>' + (tem ? '<span class="btn" aria-disabled="true">✓ Já está</span>' : '<button type="button" class="btn" data-rpuxayt="' + esc(d.id) + '|' + i + '">+ Puxar</button>') +
+          '<span><b>▶ YouTube' + (y.t ? ' · ' + tempo(y.t) : '') + '</b> · youtu.be/' + esc(y.v) + ' <span class="note">· ' + esc(marca) + '</span></span></li>' });
+      });
       if (!d.refs.length) {
-        if (DI.liga.some((l) => l.id === d.id)) return;
+        if (d.yt.length || DI.liga.some((l) => l.id === d.id)) return;
         if (!ps.length || achaTodas(base, ps)) itens.push({ tr: 0, perto, html: '<li><button type="button" class="btn" data-rliga="' + esc(d.id) + '" title="Ligar esta dica em Daqui vai para">→ Conectar</button><span><b>' + esc(curto(d)) + '</b> <span class="note">· ' + esc((d.imp ? '📌 ' : '') + (cs.length ? '📚 ' + cs.join(', ') + ' · ' : '') + 'dica sem trecho de aula') + '</span></span></li>' });
         return;
       }
@@ -1463,6 +1471,9 @@ function resultadosAula() {
       });
     });
     itens.sort((a, b) => (b.tr - a.tr) || (b.perto - a.perto));
+    return itens; };
+    let itens = montar(ps);
+    if (!itens.length && ps.length && (onde === 'colet' || onde === 'imp')) { const todos = montar([]); if (todos.length) { out += '<p class="note">Nada com "' + esc(DI.busca.trim()) + '" aqui. Mostrando todos os trechos.</p>'; itens = todos; } }
     if (itens.length) out += (onde === 'tudo' ? '<div class="label" style="margin-top:6px">Trechos das suas dicas</div>' : '') + '<ul class="rres">' + itens.slice(0, 12).map((o) => o.html).join('') + '</ul>' +
       (itens.length > 12 ? '<p class="note">Mais ' + (itens.length - 12) + '. Digite mais palavras para achar.</p>' : '');
     else if (onde !== 'tudo') out += '<p class="note">' + (ps.length ? 'Nenhum trecho com essas palavras aqui.' : onde === 'imp' ? 'Nenhuma dica marcada como 📌 Trecho importante.' : onde === 'colet' ? 'Esta coletânea ainda não tem dicas.' : 'Nenhuma dica ainda.') + '</p>';
@@ -1978,10 +1989,17 @@ function cliqueDica(e) {
   const rp = t.closest('[data-rpuxa]');
   if (rp) {
     lerCamposDica();
-    if (DI.refs.length >= 10) { document.getElementById('dmsg').textContent = 'No máximo 10 trechos por dica.'; return; }
+    if (DI.refs.length >= 10) { toast('No máximo 10 trechos por dica. Tire um para puxar outro.'); return; }
     const [did, k] = rp.dataset.rpuxa.split('|'), d = dicaPorId(did), o = d && d.refs[+k]; if (!o) return;
     DI.refs.push({ aula: o.aula, ts: o.ts != null ? o.ts : null, fim: o.fim != null ? o.fim : null, nome: o.nome || '' });
     toast('Trecho puxado' + (o.nome ? ': ' + o.nome : '')); return redesenharDica();
+  }
+  const ry = t.closest('[data-rpuxayt]');
+  if (ry) {
+    lerCamposDica();
+    if (DI.yt.length >= YTMAX) { toast('No máximo ' + YTMAX + ' links do YouTube por dica.'); return; }
+    const [did, k] = ry.dataset.rpuxayt.split('|'), d = dicaPorId(did), y = d && d.yt[+k]; if (!y) return;
+    DI.yt.push({ v: y.v, t: y.t || 0 }); toast('Trecho do YouTube puxado'); return redesenharDica();
   }
   const rl = t.closest('[data-rliga]');
   if (rl) { lerCamposDica(); if (!DI.liga.some((l) => l.id === rl.dataset.rliga)) DI.liga.push({ id: rl.dataset.rliga, se: '' }); toast('Dica conectada em "Daqui vai para"'); return redesenharDica(); }
