@@ -166,12 +166,13 @@ const CURRICULO_EXTRAS = {
   'gf-def-triangulo': { pos: ['guarda-fechada'], tipo: ['defesa'], t: /triang/ },
   'gf-exerc': { pos: ['guarda-fechada'], tipo: ['drill'] },
   'mg-intro': { pos: ['meia-guarda'], tipo: ['conceito'] },
-  'mg-escudo': { pos: ['meia-guarda'], t: /escudo|knee shield|frame/ },
+  // meia Z = meia guarda com escudo de joelho (Meia Guarda NO GI - Galdino, 16/12)
+  'mg-escudo': [{ pos: ['meia-guarda'], t: /escudo|knee shield|frame/ }, { pos: ['meia-guarda'], tipo: ['conceito', 'raspagem', 'finalizacao'], t: /\bmeia z\b(?! e meia)/ }],
   'mg-voltar': { pos: ['meia-guarda'], t: /guarda fechada|repor|reposi|recuper/ },
   'mg-esgrima': { pos: ['meia-guarda'], t: /esgrima|underhook/ },
   'mg-gangorra': { t: /gangorra/ },
   'mg-barrigada': { t: /barrigada/ },
-  'mg-raspa': { pos: ['meia-guarda'], tipo: ['raspagem'] },
+  'mg-raspa': [{ pos: ['meia-guarda'], tipo: ['raspagem'] }, { tipo: ['raspagem'], t: /meia e gancho/ }],
   'mg-passar': { pos: ['meia-guarda'], tipo: ['passagem'] },
   'mg-finalizar': { pos: ['meia-guarda'], tipo: ['finalizacao'] },
   // + raspagens da aranha com o adversário em pé (Guarda Aranha - Galdino, 03/12: a etiqueta saiu "em pé", não "aranha")
@@ -217,7 +218,7 @@ const CURRICULO_EXTRAS = {
   'mov-drill-solo': { tipo: ['drill-solo'] },
   'fin-armlock': { tec: ['armlock'], tipo: ['finalizacao'] },
   'fin-kimura': { tec: ['kimura'], tipo: ['finalizacao'] },
-  'fin-americana': { tec: ['americana'], tipo: ['finalizacao'] },
+  'fin-americana': { tec: ['americana'], tipo: ['finalizacao'], t: /^(?!.*americana (de|no) pe\b)/ }, // "americana de pé" é chave de pé, não de braço
   'fin-triangulo': { tec: ['triangulo'], tipo: ['finalizacao'] },
   'fin-omoplata': { tec: ['omoplata'], tipo: ['finalizacao', 'raspagem'] },
   'fin-estrang': { tec: ['estrangulamento'], tipo: ['finalizacao'] },
