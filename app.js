@@ -738,8 +738,30 @@ function vSemana() { return abasSemana('semana') + corpoDaLista(S.queue, ''); }
 // lista que está aberta: a Fila de aulas ou um plano com nome (12/12)
 function pidAberto() { return tab === 'plano' && planoPorId(PLA) ? PLA : ''; }
 function listaAberta() { return listaDoPlano(pidAberto()); }
+// busca dentro do plano aberto ou da Fila (16/12): digitando, ficam só as aulas que batem
+let buscaPlano = '';
 function corpoDaLista(ids, pid) {
-  const a = ids.map((id) => BYID.get(id)).filter(Boolean);
+  if (!ids.some((id) => BYID.has(id))) return mioloDaLista(ids, pid);
+  return '<input type="search" id="pq" style="margin:10px 0 4px" placeholder="' + (pid ? 'Buscar neste plano' : 'Buscar na fila') + ': aula, curso, professor ou posição" value="' + esc(buscaPlano) + '" autocomplete="off" aria-label="' + (pid ? 'Buscar neste plano' : 'Buscar na fila') + '">' +
+    '<div id="plres">' + mioloDaLista(ids, pid) + '</div>';
+}
+function mioloDaLista(ids, pid) {
+  const todasAulas = ids.map((id) => BYID.get(id)).filter(Boolean), ps = buscaPlano.trim() && todasAulas.length ? palavrasBusca(buscaPlano) : [];
+  const a = ps.length ? todasAulas.filter((x) => achaTodas(textoDaAula(x), ps)) : todasAulas;
+  const cartaoSemana = (x) => {
+    const tira = pid ? '<div class="row" style="margin-top:6px"><button class="btn quiet" data-tirapl="' + esc(x.id) + '">Tirar deste plano</button></div>' : '';
+    if (F.mod !== 'nogi' || x.mod !== 'k') return card(x, tira || undefined);
+    const y = equiv(x);
+    const av = '<div class="aviso"><strong>Depende de lapela ou pegada no kimono.</strong> ' +
+      (y ? 'Alternativa: <b>' + esc(y.t) + '</b> <span class="note">· ' + esc(y.c) + '</span> <button class="btn quiet" data-a="troca" data-eq="' + esc(y.id) + '">Trocar por esta</button>'
+         : 'Não achei uma aula NO GI com a mesma posição e o mesmo tipo.') + '</div>';
+    return card(x, av + tira);
+  };
+  // buscando: só o resultado, sem os números, os gráficos e os botões que mexem na lista inteira
+  if (ps.length) {
+    if (!a.length) return '<div class="empty">Nenhuma aula ' + (pid ? 'deste plano' : 'da fila') + ' com "' + esc(buscaPlano.trim()) + '".</div>';
+    return '<p class="note" role="status"><b>' + a.length + '</b> de ' + todasAulas.length + (todasAulas.length === 1 ? ' aula' : ' aulas') + '</p><div class="list">' + a.map(cartaoSemana).join('') + '</div>';
+  }
   const tot = a.reduce((s, x) => s + (x.min || 0), 0), vistas = a.filter((x) => S.prog[x.id]).length;
   let h = '<div class="row" style="margin:6px 0 4px"><div class="seg" role="group" aria-label="Ordem da fila">' + [['fila', 'Na ordem em que entraram'], ['etapas', 'Por etapa'], ['posetapa', 'Por posição e etapa']].map(([k, t]) => '<button data-semord="' + k + '" aria-pressed="' + (semOrdem === k) + '">' + t + '</button>').join('') + '</div></div>' +
     '<p class="note">' + (semOrdem === 'etapas' ? 'Fundamentos e conceitos, raspagem, defesa, passagem e depois o resto.' : semOrdem === 'posetapa' ? 'Cada posição em um bloco e, dentro dela, as etapas. Aula de mais de uma posição aparece em cada uma.' : 'As aulas que você separou no Foco, na ordem em que entraram.') + '</p>';
@@ -760,15 +782,6 @@ function corpoDaLista(ids, pid) {
   const kimNoGi = F.mod === 'nogi' ? a.filter((x) => x.mod === 'k') : [];
   if (kimNoGi.length) h += '<div class="alerts"><div class="alert"><strong>Filtro NO GI ligado:</strong> ' + kimNoGi.length + (kimNoGi.length === 1 ? ' aula da fila depende' : ' aulas da fila dependem') + ' de kimono. Cada uma mostra uma alternativa sem kimono.</div></div>';
   h += '<div class="row" style="margin-bottom:10px"><button class="btn" id="clrdone"' + (vistas ? '' : ' disabled') + '>Tirar as vistas (' + vistas + ')</button><button class="btn danger" id="clrall">' + (pid ? 'Esvaziar o plano' : 'Limpar a fila') + '</button></div>';
-  const cartaoSemana = (x) => {
-    const tira = pid ? '<div class="row" style="margin-top:6px"><button class="btn quiet" data-tirapl="' + esc(x.id) + '">Tirar deste plano</button></div>' : '';
-    if (F.mod !== 'nogi' || x.mod !== 'k') return card(x, tira || undefined);
-    const y = equiv(x);
-    const av = '<div class="aviso"><strong>Depende de lapela ou pegada no kimono.</strong> ' +
-      (y ? 'Alternativa: <b>' + esc(y.t) + '</b> <span class="note">· ' + esc(y.c) + '</span> <button class="btn quiet" data-a="troca" data-eq="' + esc(y.id) + '">Trocar por esta</button>'
-         : 'Não achei uma aula NO GI com a mesma posição e o mesmo tipo.') + '</div>';
-    return card(x, av + tira);
-  };
   h += semOrdem === 'etapas' ? blocosEtapa(ordenarPorEtapa(a), cartaoSemana, false) : semOrdem === 'posetapa' ? blocosPosEtapa(a, cartaoSemana, false, pid ? 'plano' : 'semana') : '<div class="list">' + a.map(cartaoSemana).join('') + '</div>';
   return h;
 }
@@ -2426,7 +2439,7 @@ function irPara(t) {
   document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.t === (tab === 'crono' || tab === 'testado' ? 'treinos' : tab === 'dicas' || tab === 'importantes' || tab === 'cronograma' || tab === 'planos' || tab === 'plano' || tab === 'coletaneas' || tab === 'coletanea' ? 'semana' : tab === 'vistas' ? 'painel' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   render();
 }
-window.addEventListener('hashchange', () => { limparFicam(); irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { limparFicam(); buscaPlano = ''; irPara(location.hash.slice(1)); window.scrollTo(0, 0); });
 
 // Menu lateral nas telas menores: ☰ abre; fecha ao escolher uma tela, tocar fora ou apertar Esc
 function menuLateral(abrir) {
@@ -2995,7 +3008,7 @@ document.getElementById('main').addEventListener('click', (e) => {
   const tpl = t.closest('[data-tirapl]');
   if (tpl) { const l = listaAberta(), i = l ? l.indexOf(tpl.dataset.tirapl) : -1; if (i >= 0) { l.splice(i, 1); tocouPlano(pidAberto()); salvar(); render(); toast('Saiu de "' + nomeDoPlano(pidAberto()) + '"'); } return; }
   const pab = t.closest('[data-plabre]');
-  if (pab) { e.preventDefault(); PLA = pab.dataset.plabre; lsSet('planoAberto', PLA); if (location.hash === '#plano') render(); else location.hash = '#plano'; return; }
+  if (pab) { e.preventDefault(); PLA = pab.dataset.plabre; buscaPlano = ''; lsSet('planoAberto', PLA); if (location.hash === '#plano') render(); else location.hash = '#plano'; return; }
   const ced = t.closest('[data-ced]');
   if (ced) { const [tp, id] = ced.dataset.ced.split('|'); return abrirEditorPlano(id, null, tp); }
   const cnv = t.closest('[data-cnovo]');
@@ -3074,6 +3087,11 @@ document.getElementById('main').addEventListener('input', (e) => {
   if (e.target.id === 'cq') {
     buscaCursos = e.target.value;
     const el = document.getElementById('listacursos'); if (el) el.innerHTML = listaCursos();
+    return;
+  }
+  if (e.target.id === 'pq') { // busca no plano aberto ou na fila: redesenha só a lista, o cursor fica no campo
+    buscaPlano = e.target.value;
+    clearTimeout(buscaT); buscaT = setTimeout(() => { const el = document.getElementById('plres'), l = listaAberta(); if (el && l) el.innerHTML = mioloDaLista(l, pidAberto()); }, 120);
     return;
   }
   if (e.target.id === 'dq') { // busca nas dicas: redesenha só os resultados, o cursor fica no campo
